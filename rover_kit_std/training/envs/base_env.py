@@ -7,6 +7,17 @@
   ・ドメインランダム化
   ・カリキュラム学習
 を決めます。シミュレーターごとの違いは _sim_* メソッドだけに閉じ込めます。
+
+【追加】進んでいない判定（チームの設定ファイル JSON の "reward" の中に書く。書かなければ無効）
+  "reward": {
+    ...,
+    "no_progress": -50.0,             悪化していたときの罰（その時点でエピソード終了）
+    "no_progress_check_sec": 20.0,    何秒ごとに確かめるか（0 または未記入で無効）
+    "no_progress_margin_m": -0.1      前回確かめた時の距離＋この値より遠ければ「悪化」とみなす
+                                      （マイナスにすると「この分だけは近づいていること」が条件になる）
+  }
+  確かめ方：スタート時の距離を基準にし、check_sec ごとに今の距離と比べる。
+  悪化していなければ今の距離を次の基準にして、同じ確認を繰り返す（20秒・40秒・60秒…）。【変更】
 """
 import math
 import random
@@ -51,6 +62,20 @@ class RoverGoalEnv(gym.Env):
         self.dt = 1.0 / self.hz
         self.max_steps = int(self.p["task"]["episode_seconds"] * self.hz)
         self.trajectory = []  # 評価動画用の走行記録
+
+        # 【追加】その場旋回の行動（前進速度0で回転する行動）を番号ではなく中身で見分ける。
+        # actions の並びや数を変えても、旋回の減点が正しく入る。
+        self.spin_actions = set()
+        for a in range(len(self.p["actions"])):
+            v_a, w_a = core.action_to_cmd(a, self.p)
+            if v_a == 0.0 and w_a != 0.0:
+                self.spin_actions.add(a)
+
+        # 【追加】進んでいない判定の設定（報酬設計なので "reward" の中から読む）
+        check_sec = float(self.w.get("no_progress_check_sec", 0.0) or 0.0)
+        self.no_progress_step = int(round(check_sec * self.hz)) if check_sec > 0 else 0
+        self.no_progress_margin = float(self.w.get("no_progress_margin_m", 0.0))
+        self.w_no_progress = float(self.w.get("no_progress", 0.0))
 
     # ---------- 外から呼ぶ ----------
     def set_level(self, level):
@@ -168,6 +193,7 @@ class RoverGoalEnv(gym.Env):
         self.steps = 0
         obs, info = self._observe()
         self.prev_dist = info["goal_dist"]
+        self.check_dist = info["goal_dist"]  # 【追加】進んでいない判定の基準（確認のたびに更新）
         self.trajectory = [(sx, sy)]
         return obs, info
 
@@ -199,23 +225,35 @@ class RoverGoalEnv(gym.Env):
         reward += self.w["time"]                                 # 時間経過（マイナス）
         if min_r < tp["near_dist_m"]:
             reward += self.w["near_wall"]                        # 壁に近すぎ（マイナス）
-        if action in (3, 4):
+        if action in self.spin_actions:                          # 【変更】番号ではなく中身で判定
             reward += self.w["spin"]                             # その場旋回（マイナス）
         self.prev_dist = dist
 
         success = dist < tp["goal_radius_m"]
         collision = (min_r < tp["collision_dist_m"]) or self._sim_true_collision()
+        # 【変更】決めた時間ごとに、前回確かめた時よりゴールから遠ければ罰を与えて終了する。
+        # 悪化していなければ、今の距離を次の基準にする。
+        no_progress = False
+        if (not success and not collision
+                and self.no_progress_step > 0 and self.steps % self.no_progress_step == 0):
+            if dist > self.check_dist + self.no_progress_margin:
+                no_progress = True
+            else:
+                self.check_dist = dist
         timeout = self.steps >= self.max_steps
         if success:
             reward += self.w["goal"]
         if collision:
             reward += self.w["collision"]
-        terminated = success or collision
+        if no_progress:
+            reward += self.w_no_progress
+        terminated = success or collision or no_progress
         truncated = timeout and not terminated
 
         px, py, _ = self._sim_pose()
         self.trajectory.append((px, py))
-        info.update({"is_success": success, "collision": collision, "timeout": truncated})
+        info.update({"is_success": success, "collision": collision, "timeout": truncated,
+                     "no_progress": no_progress})
         return obs, float(reward), terminated, truncated, info
 
     # ---------- シミュレーターごとに実装する部分 ----------

@@ -10,9 +10,15 @@ Gazebo（Harmonic）版の環境。DOK上の本番学習で使います。
 通信には ROS2 を使わず、Gazebo の通信ライブラリ（gz-transport）を Python から直接使います。
 学習に ROS2 は不要で、Dockerイメージを小さく保てます。
 観測の作り方は rl_common.core を使うので、実機（ROS2経由）と同じになります。
+
+【追加】環境変数（rlenv.sh などで設定。なければ既定値）
+  ROVER_GZ_LOG_DIR   Gazebo のログの保存先（既定 /tmp/rover_gz_logs）。環境ごとに <区画名>.log
+  ROVER_GZ_VERBOSE   Gazebo のログの詳しさ 0〜4（既定 1）
 """
+import atexit
 import math
 import os
+import signal
 import subprocess
 import threading
 import time
@@ -25,6 +31,8 @@ PARK_X = 80.0  # 使わない箱を置いておく場所
 # 高頻度のトピック（位置50Hz）を受信中だと、返答がタイムアウトまで届かないことがある
 # （処理自体は実行される）。2000msだと1回ごとに2秒止まるので短くする（実測：100msで約24step/s、500msで約12step/s）。【検証で変更】
 SRV_TIMEOUT_MS = 100
+LOG_DIR = os.environ.get("ROVER_GZ_LOG_DIR", "/tmp/rover_gz_logs")  # 【追加】
+GZ_VERBOSE = os.environ.get("ROVER_GZ_VERBOSE", "1")                 # 【追加】
 
 
 def _yaw_from_quat(q):
@@ -37,6 +45,8 @@ class GzRoverEnv(RoverGoalEnv):
         # Gazebo の通信区画を環境ごとに分ける（Node を作る前に設定する必要がある）
         self.partition = f"rover_{os.getpid()}_{rank}"
         os.environ["GZ_PARTITION"] = self.partition
+        self.proc = None
+        self._log = None
         super().__init__(team_config, **kw)
 
         from gz.msgs10.boolean_pb2 import Boolean
@@ -48,9 +58,15 @@ class GzRoverEnv(RoverGoalEnv):
         self._T = {"Boolean": Boolean, "Pose": Pose, "Twist": Twist, "WorldControl": WorldControl}
 
         env = dict(os.environ, GZ_PARTITION=self.partition)
+        # 【変更】ログを捨てずにファイルへ残す（起動失敗の原因を調べられるようにする）
+        os.makedirs(LOG_DIR, exist_ok=True)
+        self.log_path = os.path.join(LOG_DIR, f"{self.partition}.log")
+        self._log = open(self.log_path, "w")
+        # 【変更】Gazebo を自分のプロセスグループで起動し、終了時に子プロセス（gz-sim-server）までまとめて止める
         self.proc = subprocess.Popen(
-            ["gz", "sim", "-s", "--headless-rendering", "-v", "1", world_path],
-            env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            ["gz", "sim", "-s", "--headless-rendering", "-v", GZ_VERBOSE, world_path],
+            env=env, stdout=self._log, stderr=subprocess.STDOUT, start_new_session=True)
+        atexit.register(self.close)  # 【追加】学習が途中で止まっても Gazebo を残さない
 
         self.node = Node()
         self.lock = threading.Lock()
@@ -93,9 +109,13 @@ class GzRoverEnv(RoverGoalEnv):
         req.position.x, req.position.y, req.position.z = x, y, z
         req.orientation.w = math.cos(yaw / 2)
         req.orientation.z = math.sin(yaw / 2)
-        ok, _ = self.node.request(f"/world/{WORLD_NAME}/set_pose", req,
-                                  self._T["Pose"], self._T["Boolean"], SRV_TIMEOUT_MS)
-        return ok
+        # 【変更】返答が来なかったときは1回だけ送り直す（同じ位置を送るだけなので、二重に実行されても害はない）
+        for _ in range(2):
+            ok, _ = self.node.request(f"/world/{WORLD_NAME}/set_pose", req,
+                                      self._T["Pose"], self._T["Boolean"], SRV_TIMEOUT_MS)
+            if ok:
+                return True
+        return False
 
     def _publish_cmd(self, v, w):
         msg = self._T["Twist"]()
@@ -126,12 +146,16 @@ class GzRoverEnv(RoverGoalEnv):
         60秒では起動が間に合わず RuntimeError になったことがあるため。"""
         end = time.time() + timeout
         while time.time() < end:
+            if self.proc.poll() is not None:  # 【追加】Gazebo が落ちたら180秒待たずに知らせる
+                raise RuntimeError(f"Gazebo が起動直後に終了しました（終了コード {self.proc.returncode}）。"
+                                   f"ログ: {self.log_path}")
             self._world_step(self.k_steps)  # 起動前は失敗するが、そのまま繰り返す
             time.sleep(0.5)
             with self.lock:
                 if self.scan is not None and self.pose is not None:
                     return
-        raise RuntimeError("Gazebo が起動しないか、LiDAR/位置が届きません（段階3-2を確認）")
+        raise RuntimeError("Gazebo が起動しないか、LiDAR/位置が届きません（段階3-2を確認）。"
+                           f"ログ: {self.log_path}")
 
     # ---------- base_env から呼ばれる部分 ----------
     def _sim_reset(self, layout):
@@ -191,8 +215,20 @@ class GzRoverEnv(RoverGoalEnv):
             return self.pose
 
     def close(self):
-        try:
-            self.proc.terminate()
-            self.proc.wait(timeout=10)
-        except Exception:
-            self.proc.kill()
+        """【変更】Gazebo をプロセスグループごと止める（何度呼ばれても大丈夫）。"""
+        proc, self.proc = self.proc, None
+        if proc is not None:
+            try:
+                os.killpg(proc.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+            try:
+                proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+        if self._log is not None:
+            self._log.close()
+            self._log = None
