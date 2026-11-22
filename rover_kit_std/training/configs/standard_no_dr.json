@@ -1,0 +1,13 @@
+{
+  "team_id": "standard_no_dr",
+  "reward": {
+    "progress": 10.0,
+    "goal": 100.0,
+    "collision": -100.0,
+    "near_wall": -1.0,
+    "time": -0.05,
+    "spin": -0.02
+  },
+  "domain_randomization": false,
+  "curriculum": true
+}

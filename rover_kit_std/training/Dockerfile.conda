@@ -1,0 +1,58 @@
+# ============================================================
+# 学習用 Docker イメージ（conda-forge 版・検証済み）
+#   公式の training/Dockerfile は Gazebo を packages.osrfoundation.org から入れるため、
+#   そのサイトに接続できないネットワークではビルドできない。
+#   この版は Gazebo Harmonic を conda-forge から入れる。中身（学習スクリプト・観測・報酬）は同じ。
+#
+#   作り方（キットの一番上のフォルダで実行）:
+#     docker build -f training/Dockerfile.conda -t rover-train:conda .
+#   社内プロキシなどで独自の証明書が必要な場合だけ:
+#     docker build --secret id=ca,src=/path/to/ca.crt -f training/Dockerfile.conda -t rover-train:conda .
+#
+#   GPU がない環境でも動くよう、ソフトウェア描画（Mesa llvmpipe）を入れている。
+#   GPU（NVIDIA）がある環境では、NVIDIA のドライバが優先して使われる。
+# ============================================================
+FROM ubuntu:24.04
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    LANG=C.UTF-8 \
+    PYTHONUNBUFFERED=1 \
+    NVIDIA_DRIVER_CAPABILITIES=compute,utility,graphics \
+    MAMBA_ROOT_PREFIX=/opt/conda
+
+# 1) 基本ツールと日本語フォント（動画の文字用）
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ca-certificates curl bzip2 fonts-noto-cjk \
+    && rm -rf /var/lib/apt/lists/*
+
+# 2) micromamba と Gazebo Harmonic・PyTorch(CPU)・学習ライブラリ（バージョンは検証時のもの）
+RUN --mount=type=secret,id=ca,required=false \
+    if [ -f /run/secrets/ca ]; then \
+      export CURL_CA_BUNDLE=/run/secrets/ca SSL_CERT_FILE=/run/secrets/ca \
+             MAMBA_SSL_VERIFY=/run/secrets/ca PIP_CERT=/run/secrets/ca; fi \
+    && curl -fsSL https://conda.anaconda.org/conda-forge/linux-64/micromamba-2.9.0-0.tar.bz2 \
+       | tar -xj -C /usr/local bin/micromamba \
+    && micromamba create -y -n gz -c conda-forge \
+       python=3.12 gz-harmonic=1.0.0 gz-sim8=8.10.0 gz-transport13=13.5.0 gz-msgs10=10.3.2 \
+       mesa-llvmpipe "pytorch=2.14.1=cpu*" "numpy<2.3" pyyaml matplotlib pillow \
+    && /opt/conda/envs/gz/bin/pip install --no-cache-dir \
+       stable-baselines3==2.4.1 gymnasium==1.0.0 huggingface_hub \
+    && micromamba clean -a -y
+
+# conda 環境を「有効化」したのと同じ状態にする（OGRE の設定は Gazebo の描画に必須）
+# __EGL_VENDOR_LIBRARY_DIRS：conda の libglvnd は既定で /usr/share/glvnd/egl_vendor.d しか探さず、
+#   conda 内の Mesa を見つけられない。未設定だと Gazebo が
+#   「eglQueryDeviceStringEXT not found. EGL driver too old」で描画できずに落ちる。【検証で判明】
+ENV PATH=/opt/conda/envs/gz/bin:$PATH \
+    __EGL_VENDOR_LIBRARY_DIRS=/opt/conda/envs/gz/share/glvnd/egl_vendor.d:/usr/share/glvnd/egl_vendor.d \
+    CONDA_PREFIX=/opt/conda/envs/gz \
+    OGRE_RESOURCE_PATH=/opt/conda/envs/gz/lib/OGRE \
+    OGRE2_RESOURCE_PATH=/opt/conda/envs/gz/lib/OGRE-Next
+
+# 3) 学習スクリプトと共通モジュール
+COPY course/rl_common /app/rl_common
+COPY training /app/training
+WORKDIR /app/training
+ENV PYTHONPATH=/app:/app/training
+
+CMD ["python", "run_job.py"]

@@ -1,0 +1,13 @@
+{
+  "team_id": "weak_collision_example",
+  "reward": {
+    "progress": 10.0,
+    "goal": 100.0,
+    "collision": -10.0,
+    "near_wall": 0.0,
+    "time": -0.05,
+    "spin": -0.02
+  },
+  "domain_randomization": true,
+  "curriculum": true
+}

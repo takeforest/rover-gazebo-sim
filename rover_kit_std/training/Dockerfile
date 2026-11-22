@@ -1,0 +1,44 @@
+# ============================================================
+# 学習用 Docker イメージ（DOK で動かす）
+#   作り方（キットの一番上のフォルダで実行）:
+#     docker build -f training/Dockerfile -t rover-train:v1 .
+#   中身: Ubuntu 24.04 + Gazebo Harmonic + Python学習ライブラリ + 学習スクリプト
+#   ROS2 は入れない（学習には不要。Gazeboと直接通信する）
+# ============================================================
+FROM ubuntu:24.04
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    LANG=C.UTF-8 \
+    NVIDIA_DRIVER_CAPABILITIES=compute,utility,graphics \
+    PYTHONUNBUFFERED=1
+
+# 1) 基本ツールと日本語フォント（動画の文字用）
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ca-certificates curl gnupg lsb-release \
+      python3 python3-venv python3-pip \
+      libegl1 libgl1 libgles2 \
+      fonts-noto-cjk \
+    && rm -rf /var/lib/apt/lists/*
+
+# 2) Gazebo Harmonic（公式リポジトリから）とPython用の通信ライブラリ
+RUN curl -fsSL https://packages.osrfoundation.org/gazebo.gpg -o /usr/share/keyrings/pkgs-osrf-archive-keyring.gpg \
+    && echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/pkgs-osrf-archive-keyring.gpg] http://packages.osrfoundation.org/gazebo/ubuntu-stable $(lsb_release -cs) main" \
+       > /etc/apt/sources.list.d/gazebo-stable.list \
+    && apt-get update && apt-get install -y --no-install-recommends \
+       gz-harmonic python3-gz-transport13 python3-gz-msgs10 \
+    && rm -rf /var/lib/apt/lists/*
+
+# 3) Python仮想環境（Gazeboの通信ライブラリを使えるよう --system-site-packages）
+RUN python3 -m venv --system-site-packages /opt/venv
+ENV PATH=/opt/venv/bin:$PATH
+RUN pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu
+COPY training/requirements.txt /tmp/requirements.txt
+RUN pip install --no-cache-dir -r /tmp/requirements.txt
+
+# 4) 学習スクリプトと共通モジュール
+COPY course/rl_common /app/rl_common
+COPY training /app/training
+WORKDIR /app/training
+ENV PYTHONPATH=/app:/app/training
+
+CMD ["python", "run_job.py"]

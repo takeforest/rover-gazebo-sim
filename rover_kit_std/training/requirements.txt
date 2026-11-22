@@ -1,0 +1,8 @@
+# 学習用のPythonライブラリ（バージョンは検証後に固定する）
+stable-baselines3==2.4.1
+gymnasium==1.0.0
+numpy<2.3
+pyyaml
+matplotlib
+pillow
+huggingface_hub

@@ -1,0 +1,28 @@
+# ============================================================
+# 講座PCごとの設定ファイル（~/course/course_config.yaml）
+#   PCごとに team_id と proxy_token だけ書き換えます。
+# ============================================================
+team_id: team01                 # チーム番号（PC番号・ロボット番号と同じにする）
+
+# 通常版ライトローバー：ロボット（Raspberry Pi）とPCのつながり方（記録用。実際の設定は ~/.bashrc）
+ros_network:
+  domain_id: 1                  # チーム番号と同じ数字。ロボットとPCで同じ値にする
+  robot_ip: "192.168.x.x"       # このチームのロボット（Raspberry Pi）のIPアドレス
+  pc_ip: "192.168.x.x"          # このPCのIPアドレス
+
+# ROS2のトピック名（段階1の「ros2 topic list」で確認して、違えば書き換える）
+topics:
+  scan: /scan
+  odom: /odom
+  cmd_vel: /cmd_vel
+
+# 生成AI（Claude）を呼ぶための中継（Google Apps Script）
+llm:
+  proxy_url: "https://script.google.com/macros/s/ここにデプロイIDを貼る/exec"
+  proxy_token: "ここにチーム用の合言葉を貼る"
+  timeout_sec: 60
+
+# 安全装置（rl_drive.py）
+safety:
+  front_stop_m: 0.05            # 正面にこれより近い物があれば前進を止める（学習時の衝突判定と同じ値）
+  front_half_width_deg: 40      # 「正面」とみなす範囲（±度）

@@ -1,0 +1,157 @@
+"""
+チームの設定ファイルを読み込み、PPO で学習させます。
+
+使い方（例）:
+  簡易シミュレーターで動作確認（Gazebo不要・普通のPCで数分）
+    python3 train.py --config configs/standard.json --backend kinematic --total-steps 30000 --out outputs/test
+
+  Gazebo で本番学習（DOK上や Docker の中で）
+    python3 train.py --config configs/standard.json --backend gz --total-steps 300000 --n-envs 4 --out outputs/standard
+
+出力（--out のフォルダ）:
+  final.zip        学習済みAI（実機に載せるもの）
+  snap_early.zip   学習初期（全体の10%時点）のAI
+  snap_mid.zip     学習中盤（全体の50%時点）のAI
+  progress.csv     学習の記録（成功率・平均報酬の推移）
+"""
+import argparse
+import csv
+import json
+import os
+import sys
+import time
+from collections import deque
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(HERE, "..", "course"))
+sys.path.insert(0, "/app")
+
+from stable_baselines3 import PPO  # noqa: E402
+from stable_baselines3.common.callbacks import BaseCallback  # noqa: E402
+from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv  # noqa: E402
+
+from envs.base_env import FINAL_LEVEL  # noqa: E402
+
+
+def make_env_fn(backend, cfg, rank, seed, world_path=None):
+    def _init():
+        if backend == "kinematic":
+            from envs.kinematic_env import KinematicRoverEnv
+            return KinematicRoverEnv(cfg, seed=seed + rank)
+        from envs.gz_env import GzRoverEnv
+        return GzRoverEnv(cfg, world_path=world_path, rank=rank, seed=seed + rank)
+    return _init
+
+
+def make_vec_env(backend, cfg, n_envs, seed, world_path=None):
+    fns = [make_env_fn(backend, cfg, i, seed, world_path) for i in range(n_envs)]
+    if backend == "gz":
+        return SubprocVecEnv(fns, start_method="spawn")  # Gazebo は環境ごとに別プロセス
+    return DummyVecEnv(fns)
+
+
+class CourseCallback(BaseCallback):
+    """成功率の記録、カリキュラムの段階上げ、途中経過のAIの保存を行う。"""
+
+    def __init__(self, out_dir, total_steps, use_curriculum):
+        super().__init__()
+        self.out_dir = out_dir
+        self.total = total_steps
+        self.use_curriculum = use_curriculum
+        self.level = 0 if use_curriculum else FINAL_LEVEL
+        self.recent = deque(maxlen=100)
+        self.rewards = deque(maxlen=100)
+        self.ep_reward = None
+        self.saved = set()
+        self.rows = []
+        self.t0 = time.time()
+        self.last_log = 0
+
+    def _on_training_start(self):
+        import numpy as np
+        self.ep_reward = np.zeros(self.training_env.num_envs)
+
+    def _on_step(self):
+        infos = self.locals["infos"]
+        dones = self.locals["dones"]
+        self.ep_reward += self.locals["rewards"]
+        for i, d in enumerate(dones):
+            if d:
+                self.recent.append(1.0 if infos[i].get("is_success") else 0.0)
+                self.rewards.append(float(self.ep_reward[i]))
+                self.ep_reward[i] = 0.0
+
+        n = self.num_timesteps
+        # カリキュラム：直近100回の成功率が70%を超えたら難しくする
+        if self.use_curriculum and len(self.recent) >= 100 and self.level < FINAL_LEVEL:
+            if sum(self.recent) / len(self.recent) > 0.7:
+                self.level += 1
+                self.training_env.env_method("set_level", self.level)
+                self.recent.clear()
+                print(f"[カリキュラム] 段階 {self.level} に上げました（{n} ステップ時点）", flush=True)
+
+        # 途中経過のAIを保存（成長動画用）
+        for name, frac in (("snap_early", 0.10), ("snap_mid", 0.50)):
+            if name not in self.saved and n >= self.total * frac:
+                self.model.save(os.path.join(self.out_dir, name))
+                self.saved.add(name)
+
+        # 記録（2,000ステップごと）
+        if n - self.last_log >= 2000 and len(self.recent) > 0:
+            self.last_log = n
+            sr = sum(self.recent) / len(self.recent)
+            mr = sum(self.rewards) / max(1, len(self.rewards))
+            row = {"timesteps": n, "success_rate": round(sr, 4), "mean_reward": round(mr, 3),
+                   "curriculum_level": self.level, "elapsed_sec": int(time.time() - self.t0)}
+            self.rows.append(row)
+            print(f"[学習] {n:>8} ステップ  成功率 {sr*100:5.1f}%  平均報酬 {mr:8.2f}  "
+                  f"段階 {self.level}  経過 {row['elapsed_sec']} 秒", flush=True)
+        return True
+
+    def _on_training_end(self):
+        path = os.path.join(self.out_dir, "progress.csv")
+        with open(path, "w", newline="", encoding="utf-8") as f:
+            w = csv.DictWriter(f, fieldnames=["timesteps", "success_rate", "mean_reward",
+                                              "curriculum_level", "elapsed_sec"])
+            w.writeheader()
+            w.writerows(self.rows)
+
+
+def train(cfg, backend, total_steps, n_envs, out_dir, seed=0, world_path=None):
+    os.makedirs(out_dir, exist_ok=True)
+    with open(os.path.join(out_dir, "team_config.json"), "w", encoding="utf-8") as f:
+        json.dump(cfg, f, ensure_ascii=False, indent=2)
+    env = make_vec_env(backend, cfg, n_envs, seed, world_path)
+    model = PPO(
+        "MlpPolicy", env,
+        n_steps=max(64, 1024 // n_envs), batch_size=256, n_epochs=10,
+        learning_rate=3e-4, gamma=0.99, gae_lambda=0.95, ent_coef=0.01,
+        policy_kwargs={"net_arch": [128, 128]},
+        device="cpu", seed=seed, verbose=0,
+    )
+    cb = CourseCallback(out_dir, total_steps, bool(cfg.get("curriculum", False)))
+    model.learn(total_timesteps=total_steps, callback=cb)
+    model.save(os.path.join(out_dir, "final"))
+    env.close()
+    print(f"[学習] 完了。保存先: {out_dir}", flush=True)
+    return os.path.join(out_dir, "final.zip")
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--config", required=True, help="チームの設定ファイル（JSON）")
+    ap.add_argument("--backend", choices=["kinematic", "gz"], default="kinematic")
+    ap.add_argument("--total-steps", type=int, default=30000)
+    ap.add_argument("--n-envs", type=int, default=4)
+    ap.add_argument("--out", default="outputs/test")
+    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--world", default=os.path.join(HERE, "world.sdf"))
+    a = ap.parse_args()
+    with open(a.config, encoding="utf-8") as f:
+        cfg = json.load(f)
+    train(cfg, a.backend, a.total_steps, a.n_envs, a.out, a.seed, a.world)
+
+
+if __name__ == "__main__":
+    main()

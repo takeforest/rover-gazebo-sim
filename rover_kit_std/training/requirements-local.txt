@@ -1,0 +1,10 @@
+# PC（WSL2のUbuntu）の仮想環境 ~/venvs/rl に入れるライブラリ
+#   torch は別コマンドでCPU版を先に入れる（手順書 D-4 参照）
+#   numpy<2 : ROS2 Jazzy は numpy 1.x 前提のため、2.x を入れないように固定する
+numpy<2
+stable-baselines3==2.4.1
+gymnasium==1.0.0
+pyyaml
+matplotlib
+pillow
+requests
