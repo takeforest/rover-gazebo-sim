@@ -43,7 +43,9 @@ actions:
 
 task:
   goal_radius_m: 0.16      # ゴールの円の半径。この中に入れば成功
-  collision_dist_m: 0.10   # LiDAR中心からこの距離より近くに物があれば「衝突」とみなす
+  collision_dist_m: 0.15   # LiDAR中心からこの距離より近くに物があれば「衝突」とみなす
+                           #   【案A】range_min_m（0.10）より大きくする。0.10 以下だと Gazebo で衝突が一度も判定されない（docs/06 の2章）
+                           #   【案B】にするときは 0.12（course_config.yaml の front_stop_m も同じ値にする）
   near_dist_m: 0.20        # この距離より近いと「壁に近すぎる」減点
   episode_seconds: 60.0    # 学習時、1回の挑戦の制限時間
   eval_seconds: 60.0       # 実機の評価走行の制限時間
