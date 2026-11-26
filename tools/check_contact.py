@@ -24,7 +24,8 @@ for name, lay in cases.items():
         env._sim_apply(0.10, 0.0, env.dt)
     x, y, _ = env._sim_pose()
     front = 0.6 - 0.01 if "壁" in name else 0.6 - 0.15
-    stop_x = front - 0.075  # 本体の前端（中心から0.075m）が当たる位置
+    half = env.p["robot"]["chassis_size_m"][0] / 2  # 本体の前端までの距離（robot_params.yaml の奥行の半分）
+    stop_x = front - half  # 本体の前端が当たる位置
     print(f"{name}: 12秒前進後のロボット中心 x={x:.3f} m（本体前端が当たる位置 x≈{stop_x:.3f}）"
           f" → {'止まった（OK）' if x < stop_x + 0.02 else 'すり抜けた（NG）'}")
 env.close()

@@ -28,7 +28,8 @@ for ep in range(3):
     n, t1 = 0, time.time()
     done = False
     while not done and n < 60:
-        obs, r, term, trunc, info = env.step(0 if n % 10 < 7 else 3)
+        # 前進（0番）を7回、最後の行動（その場で旋回）を3回のくり返し。行動の数は robot_params.yaml による
+        obs, r, term, trunc, info = env.step(0 if n % 10 < 7 else env.action_space.n - 1)
         n += 1
         done = term or trunc
     x, y, yaw = env._sim_pose()
