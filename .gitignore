@@ -2,3 +2,4 @@ rover_kit_std/training/outputs/
 rover_kit_std/training/world.sdf
 __pycache__/
 *.pyc
+rover_kit_std/training/world_ros.sdf
