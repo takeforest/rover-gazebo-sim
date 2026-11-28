@@ -1,0 +1,34 @@
+{
+  "team_id": "standard",
+  "domain_randomization": true,
+  "curriculum": true,
+  "reward": {
+    "progress": 2.0,
+    "goal": 300.0,
+    "collision": -200.0,
+    "near_wall": -1.0,
+    "time": -0.01,
+    "spin": -0.0
+  },
+  "success_rate_training_rooms": 0.52,
+  "success_rate_unseen_rooms": 0.02,
+  "training_rooms_detail": {
+    "success": 26,
+    "collision": 22,
+    "timeout": 2,
+    "episodes": 50,
+    "success_rate": 0.52
+  },
+  "unseen_rooms_detail": {
+    "success": 1,
+    "collision": 49,
+    "timeout": 0,
+    "episodes": 50,
+    "success_rate": 0.02
+  },
+  "growth_videos": {
+    "1_early": "COLLISION",
+    "2_mid": "TIMEOUT",
+    "3_final": "SUCCESS"
+  }
+}
