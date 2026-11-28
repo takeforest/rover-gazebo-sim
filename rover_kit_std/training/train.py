@@ -134,8 +134,8 @@ class CourseCallback(BaseCallback):
                 self.model.save(os.path.join(self.out_dir, name))
                 self.saved.add(name)
 
-        # 記録（2,000ステップごと）
-        if n - self.last_log >= 2000 and len(self.recent) > 0:
+        # 記録（5,000ステップごと）
+        if n - self.last_log >= 5000 and len(self.recent) > 0:
             self.last_log = n
             sr = sum(self.recent) / len(self.recent)
             mr = sum(self.rewards) / max(1, len(self.rewards))

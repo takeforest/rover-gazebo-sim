@@ -50,3 +50,12 @@
       - [0.0, -0.15]     # 4: その場で右旋回
 
   - 学習が35％程度で停滞する。原因は不明
+
+## 実行コマンド
+```bash
+python train.py --config configs/standard.json --backend gz --total-steps 200000 --n-envs 8 --out outputs/gz_test
+```
+
+```bash
+python tools/gz_watch.py --run rover_kit_std/training/outputs/gz_test --episodes 10 --max-seconds 120 --model interrupted --seed 817470
+```
