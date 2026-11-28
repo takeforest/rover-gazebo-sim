@@ -1,0 +1,247 @@
+<?xml version="1.0"?>
+<!-- make_world.py が自動生成したファイルです。手で編集しないでください。 -->
+<sdf version="1.9">
+  <world name="arena">
+    <physics name="default" type="ode">
+      <max_step_size>0.004</max_step_size>
+      <!-- 0 = できるだけ速く進める。1.0 だと multi_step も実時間に合わせて待つため学習が実時間と同じ速さになる【検証で変更】 -->
+      <real_time_factor>1.0</real_time_factor>
+    </physics>
+    <plugin filename="gz-sim-physics-system" name="gz::sim::systems::Physics"/>
+    <plugin filename="gz-sim-user-commands-system" name="gz::sim::systems::UserCommands"/>
+    <plugin filename="gz-sim-scene-broadcaster-system" name="gz::sim::systems::SceneBroadcaster"/>
+    <plugin filename="gz-sim-sensors-system" name="gz::sim::systems::Sensors">
+      <render_engine>ogre2</render_engine>
+    </plugin>
+    <light type="directional" name="sun"><pose>0 0 10 0 0 0</pose><direction>-0.5 0.1 -0.9</direction></light>
+    <model name="ground_plane">
+      <static>true</static>
+      <link name="link">
+        <collision name="c"><geometry><plane><normal>0 0 1</normal><size>200 200</size></plane></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v"><geometry><plane><normal>0 0 1</normal><size>200 200</size></plane></geometry></visual>
+      </link>
+    </model>
+    
+    <model name="rover">
+      <pose>0 0 0 0 0 0</pose>
+      <link name="base_link">
+        <pose>0 0 0.03 0 0 0</pose>
+        <inertial><pose>-0.03 0 0 0 0 0</pose><mass>0.5</mass>
+          <inertia><ixx>0.0006833333333333334</ixx><iyy>0.0006833333333333334</iyy><izz>0.0008333333333333335</izz><ixy>0</ixy><ixz>0</ixz><iyz>0</iyz></inertia>
+        </inertial>
+        <collision name="body"><pose>0 0 0.020000000000000004 0 0 0</pose><geometry><box><size>0.1 0.1 0.08</size></box></geometry></collision>
+        <visual name="body_visual"><pose>0 0 0.020000000000000004 0 0 0</pose><geometry><box><size>0.1 0.1 0.08</size></box></geometry>
+          <material><diffuse>0.2 0.5 0.9 1</diffuse></material></visual>
+        
+        <collision name="caster_back">
+          <pose>-0.036250000000000004 0 -0.021249999999999998 0 0 0</pose>
+          <geometry><sphere><radius>0.00875</radius></sphere></geometry>
+          <surface><friction><ode><mu>0.0</mu><mu2>0.0</mu2></ode></friction></surface>
+        </collision>
+      </link>
+      <link name="left_wheel">
+        <pose>0 0.0715 0.03 -1.5708 0 0</pose>
+        <inertial><mass>0.05</mass>
+          <inertia><ixx>1e-5</ixx><iyy>1e-5</iyy><izz>1e-5</izz><ixy>0</ixy><ixz>0</ixz><iyz>0</iyz></inertia></inertial>
+        <collision name="c"><geometry><cylinder><radius>0.03</radius><length>0.01</length></cylinder></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v"><geometry><cylinder><radius>0.03</radius><length>0.01</length></cylinder></geometry></visual>
+      </link>
+      <link name="right_wheel">
+        <pose>0 -0.0715 0.03 -1.5708 0 0</pose>
+        <inertial><mass>0.05</mass>
+          <inertia><ixx>1e-5</ixx><iyy>1e-5</iyy><izz>1e-5</izz><ixy>0</ixy><ixz>0</ixz><iyz>0</iyz></inertia></inertial>
+        <collision name="c"><geometry><cylinder><radius>0.03</radius><length>0.01</length></cylinder></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface></collision>
+        <visual name="v"><geometry><cylinder><radius>0.03</radius><length>0.01</length></cylinder></geometry></visual>
+      </link>
+      <joint name="left_wheel_joint" type="revolute">
+        <parent>base_link</parent><child>left_wheel</child>
+        <axis><xyz>0 0 1</xyz><limit><lower>-1e16</lower><upper>1e16</upper></limit></axis>
+      </joint>
+      <joint name="right_wheel_joint" type="revolute">
+        <parent>base_link</parent><child>right_wheel</child>
+        <axis><xyz>0 0 1</xyz><limit><lower>-1e16</lower><upper>1e16</upper></limit></axis>
+      </joint>
+      <link name="lidar_link">
+        <pose>0 0 0.1094 0 0 -1.5707963267948966</pose>
+        <inertial><mass>0.05</mass>
+          <inertia><ixx>1e-5</ixx><iyy>1e-5</iyy><izz>1e-5</izz><ixy>0</ixy><ixz>0</ixz><iyz>0</iyz></inertia></inertial>
+        <sensor name="lidar" type="gpu_lidar">
+          <topic>/scan</topic>
+          <update_rate>10.0</update_rate>
+          <always_on>true</always_on>
+          <lidar>
+            <scan><horizontal>
+              <samples>360</samples><resolution>1</resolution>
+              <min_angle>-3.141592653589793</min_angle><max_angle>3.12413936106985</max_angle>
+            </horizontal></scan>
+            <range><min>0.1</min><max>12.0</max><resolution>0.01</resolution></range>
+            <noise><type>gaussian</type><mean>0.0</mean><stddev>0.005</stddev></noise>
+          </lidar>
+        </sensor>
+      </link>
+      <joint name="lidar_joint" type="fixed"><parent>base_link</parent><child>lidar_link</child></joint>
+      <plugin filename="gz-sim-diff-drive-system" name="gz::sim::systems::DiffDrive">
+        <left_joint>left_wheel_joint</left_joint>
+        <right_joint>right_wheel_joint</right_joint>
+        <wheel_separation>0.143</wheel_separation>
+        <wheel_radius>0.03</wheel_radius>
+        <topic>/cmd_vel</topic>
+        <odom_topic>/odom</odom_topic>
+      </plugin>
+      <plugin filename="gz-sim-pose-publisher-system" name="gz::sim::systems::PosePublisher">
+        <publish_link_pose>false</publish_link_pose>
+        <publish_model_pose>true</publish_model_pose>
+        <use_pose_vector_msg>false</use_pose_vector_msg>
+        <update_frequency>50</update_frequency>
+      </plugin>
+    </model>
+    
+    <model name="wall_s">
+      <pose>60 60 0.15 0 0 0</pose>
+      <link name="link">
+        <inertial><mass>100.0</mass>
+          <inertia><ixx>0.7533333333333333</ixx><iyy>86.08333333333336</iyy><izz>85.33666666666669</izz><ixy>0</ixy><ixz>0</ixz><iyz>0</iyz></inertia>
+        </inertial>
+        <collision name="c"><geometry><box><size>3.2 0.02 0.3</size></box></geometry>
+          <surface><contact><collide_bitmask>0x0002</collide_bitmask></contact></surface></collision>
+        <visual name="v"><geometry><box><size>3.2 0.02 0.3</size></box></geometry>
+          <material><ambient>0.7 0.7 0.7 1</ambient><diffuse>0.7 0.7 0.7 1</diffuse></material></visual>
+      </link>
+    </model>
+    <model name="wall_n">
+      <pose>65 60 0.15 0 0 0</pose>
+      <link name="link">
+        <inertial><mass>100.0</mass>
+          <inertia><ixx>0.7533333333333333</ixx><iyy>86.08333333333336</iyy><izz>85.33666666666669</izz><ixy>0</ixy><ixz>0</ixz><iyz>0</iyz></inertia>
+        </inertial>
+        <collision name="c"><geometry><box><size>3.2 0.02 0.3</size></box></geometry>
+          <surface><contact><collide_bitmask>0x0004</collide_bitmask></contact></surface></collision>
+        <visual name="v"><geometry><box><size>3.2 0.02 0.3</size></box></geometry>
+          <material><ambient>0.7 0.7 0.7 1</ambient><diffuse>0.7 0.7 0.7 1</diffuse></material></visual>
+      </link>
+    </model>
+    <model name="wall_w">
+      <pose>70 60 0.15 0 0 0</pose>
+      <link name="link">
+        <inertial><mass>100.0</mass>
+          <inertia><ixx>86.08333333333336</ixx><iyy>0.7533333333333333</iyy><izz>85.33666666666669</izz><ixy>0</ixy><ixz>0</ixz><iyz>0</iyz></inertia>
+        </inertial>
+        <collision name="c"><geometry><box><size>0.02 3.2 0.3</size></box></geometry>
+          <surface><contact><collide_bitmask>0x0008</collide_bitmask></contact></surface></collision>
+        <visual name="v"><geometry><box><size>0.02 3.2 0.3</size></box></geometry>
+          <material><ambient>0.7 0.7 0.7 1</ambient><diffuse>0.7 0.7 0.7 1</diffuse></material></visual>
+      </link>
+    </model>
+    <model name="wall_e">
+      <pose>75 60 0.15 0 0 0</pose>
+      <link name="link">
+        <inertial><mass>100.0</mass>
+          <inertia><ixx>86.08333333333336</ixx><iyy>0.7533333333333333</iyy><izz>85.33666666666669</izz><ixy>0</ixy><ixz>0</ixz><iyz>0</iyz></inertia>
+        </inertial>
+        <collision name="c"><geometry><box><size>0.02 3.2 0.3</size></box></geometry>
+          <surface><contact><collide_bitmask>0x0010</collide_bitmask></contact></surface></collision>
+        <visual name="v"><geometry><box><size>0.02 3.2 0.3</size></box></geometry>
+          <material><ambient>0.7 0.7 0.7 1</ambient><diffuse>0.7 0.7 0.7 1</diffuse></material></visual>
+      </link>
+    </model>
+    <model name="box_0">
+      <pose>80 80 0.15 0 0 0</pose>
+      <link name="link">
+        <inertial><mass>100.0</mass>
+          <inertia><ixx>0.8333333333333334</ixx><iyy>0.8333333333333334</iyy><izz>0.1666666666666667</izz><ixy>0</ixy><ixz>0</ixz><iyz>0</iyz></inertia>
+        </inertial>
+        <collision name="c"><geometry><box><size>0.1 0.1 0.3</size></box></geometry>
+          <surface><contact><collide_bitmask>0x0020</collide_bitmask></contact></surface></collision>
+        <visual name="v"><geometry><box><size>0.1 0.1 0.3</size></box></geometry>
+          <material><ambient>0.7 0.7 0.7 1</ambient><diffuse>0.7 0.7 0.7 1</diffuse></material></visual>
+      </link>
+    </model>
+    <model name="box_1">
+      <pose>82 80 0.15 0 0 0</pose>
+      <link name="link">
+        <inertial><mass>100.0</mass>
+          <inertia><ixx>0.9374999999999999</ixx><iyy>0.9374999999999999</iyy><izz>0.375</izz><ixy>0</ixy><ixz>0</ixz><iyz>0</iyz></inertia>
+        </inertial>
+        <collision name="c"><geometry><box><size>0.15 0.15 0.3</size></box></geometry>
+          <surface><contact><collide_bitmask>0x0020</collide_bitmask></contact></surface></collision>
+        <visual name="v"><geometry><box><size>0.15 0.15 0.3</size></box></geometry>
+          <material><ambient>0.7 0.7 0.7 1</ambient><diffuse>0.7 0.7 0.7 1</diffuse></material></visual>
+      </link>
+    </model>
+    <model name="box_2">
+      <pose>84 80 0.15 0 0 0</pose>
+      <link name="link">
+        <inertial><mass>100.0</mass>
+          <inertia><ixx>1.0833333333333333</ixx><iyy>1.0833333333333333</iyy><izz>0.6666666666666669</izz><ixy>0</ixy><ixz>0</ixz><iyz>0</iyz></inertia>
+        </inertial>
+        <collision name="c"><geometry><box><size>0.2 0.2 0.3</size></box></geometry>
+          <surface><contact><collide_bitmask>0x0020</collide_bitmask></contact></surface></collision>
+        <visual name="v"><geometry><box><size>0.2 0.2 0.3</size></box></geometry>
+          <material><ambient>0.7 0.7 0.7 1</ambient><diffuse>0.7 0.7 0.7 1</diffuse></material></visual>
+      </link>
+    </model>
+    <model name="box_3">
+      <pose>86 80 0.15 0 0 0</pose>
+      <link name="link">
+        <inertial><mass>100.0</mass>
+          <inertia><ixx>1.2708333333333333</ixx><iyy>1.2708333333333333</iyy><izz>1.0416666666666667</izz><ixy>0</ixy><ixz>0</ixz><iyz>0</iyz></inertia>
+        </inertial>
+        <collision name="c"><geometry><box><size>0.25 0.25 0.3</size></box></geometry>
+          <surface><contact><collide_bitmask>0x0020</collide_bitmask></contact></surface></collision>
+        <visual name="v"><geometry><box><size>0.25 0.25 0.3</size></box></geometry>
+          <material><ambient>0.7 0.7 0.7 1</ambient><diffuse>0.7 0.7 0.7 1</diffuse></material></visual>
+      </link>
+    </model>
+    <model name="box_4">
+      <pose>88 80 0.15 0 0 0</pose>
+      <link name="link">
+        <inertial><mass>100.0</mass>
+          <inertia><ixx>1.5</ixx><iyy>1.5</iyy><izz>1.5</izz><ixy>0</ixy><ixz>0</ixz><iyz>0</iyz></inertia>
+        </inertial>
+        <collision name="c"><geometry><box><size>0.3 0.3 0.3</size></box></geometry>
+          <surface><contact><collide_bitmask>0x0020</collide_bitmask></contact></surface></collision>
+        <visual name="v"><geometry><box><size>0.3 0.3 0.3</size></box></geometry>
+          <material><ambient>0.7 0.7 0.7 1</ambient><diffuse>0.7 0.7 0.7 1</diffuse></material></visual>
+      </link>
+    </model>
+    <model name="box_5">
+      <pose>90 80 0.15 0 0 0</pose>
+      <link name="link">
+        <inertial><mass>100.0</mass>
+          <inertia><ixx>0.9374999999999999</ixx><iyy>0.9374999999999999</iyy><izz>0.375</izz><ixy>0</ixy><ixz>0</ixz><iyz>0</iyz></inertia>
+        </inertial>
+        <collision name="c"><geometry><box><size>0.15 0.15 0.3</size></box></geometry>
+          <surface><contact><collide_bitmask>0x0020</collide_bitmask></contact></surface></collision>
+        <visual name="v"><geometry><box><size>0.15 0.15 0.3</size></box></geometry>
+          <material><ambient>0.7 0.7 0.7 1</ambient><diffuse>0.7 0.7 0.7 1</diffuse></material></visual>
+      </link>
+    </model>
+    <model name="box_6">
+      <pose>92 80 0.15 0 0 0</pose>
+      <link name="link">
+        <inertial><mass>100.0</mass>
+          <inertia><ixx>1.0833333333333333</ixx><iyy>1.0833333333333333</iyy><izz>0.6666666666666669</izz><ixy>0</ixy><ixz>0</ixz><iyz>0</iyz></inertia>
+        </inertial>
+        <collision name="c"><geometry><box><size>0.2 0.2 0.3</size></box></geometry>
+          <surface><contact><collide_bitmask>0x0020</collide_bitmask></contact></surface></collision>
+        <visual name="v"><geometry><box><size>0.2 0.2 0.3</size></box></geometry>
+          <material><ambient>0.7 0.7 0.7 1</ambient><diffuse>0.7 0.7 0.7 1</diffuse></material></visual>
+      </link>
+    </model>
+    <model name="box_7">
+      <pose>94 80 0.15 0 0 0</pose>
+      <link name="link">
+        <inertial><mass>100.0</mass>
+          <inertia><ixx>0.8333333333333334</ixx><iyy>0.8333333333333334</iyy><izz>0.1666666666666667</izz><ixy>0</ixy><ixz>0</ixz><iyz>0</iyz></inertia>
+        </inertial>
+        <collision name="c"><geometry><box><size>0.1 0.1 0.3</size></box></geometry>
+          <surface><contact><collide_bitmask>0x0020</collide_bitmask></contact></surface></collision>
+        <visual name="v"><geometry><box><size>0.1 0.1 0.3</size></box></geometry>
+          <material><ambient>0.7 0.7 0.7 1</ambient><diffuse>0.7 0.7 0.7 1</diffuse></material></visual>
+      </link>
+    </model>
+  </world>
+</sdf>

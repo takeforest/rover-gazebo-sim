@@ -34,7 +34,22 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common_io import COURSE_DIR, load_config  # noqa: E402
 from rl_common import core  # noqa: E402
 
-ACTION_NAMES = ["前進", "左前へ", "右前へ", "その場で左旋回", "その場で右旋回"]
+
+
+def action_name(v, w):
+    """行動の名前を [前進速度, 回転速度] から作る（robot_params.yaml の actions の数や順番が変わっても正しく表示するため）。"""
+    if v > 0 and abs(w) < 1e-6:
+        return "前進"
+    if v > 0:
+        return "左前へ" if w > 0 else "右前へ"
+    if abs(v) < 1e-6 and abs(w) > 1e-6:
+        return "その場で左旋回" if w > 0 else "その場で右旋回"
+    if v < 0:
+        return "後退"
+    return "停止"
+
+
+ACTION_NAMES = [action_name(float(v), float(w)) for v, w in core.load_params()["actions"]]
 
 
 def yaw_from_quat(q):
