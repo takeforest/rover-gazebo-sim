@@ -36,7 +36,7 @@ CURRICULUM = [
     {"n_boxes": 3, "room": (2.8, 2.2)},
 ]
 FINAL_LEVEL = len(CURRICULUM) - 1
-BOX_SIZES = [0.10, 0.15, 0.20, 0.25, 0.30, 0.15, 0.20, 0.10]  # 障害物の一辺（m）。Gazeboのモデルと同じ順
+BOX_SIZES = [0.20, 0.15, 0.20, 0.25, 0.30, 0.15, 0.20, 0.10]  # 障害物の一辺（m）。Gazeboのモデルと同じ順
 
 
 class RoverGoalEnv(gym.Env):

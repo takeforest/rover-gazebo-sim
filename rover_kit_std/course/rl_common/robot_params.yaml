@@ -8,8 +8,8 @@
 robot:
   chassis_size_m: [0.10, 0.10, 0.08]   # 【要実測】本体の奥行・幅・高さ（製品仕様 W160×D150×H116.8mm）
   wheel_radius_m: 0.030                 # 駆動輪の直径60mm（製品仕様）の半分。摩耗があれば実測
-  wheel_separation_m: 0.13              # 【要実測】左右の車輪の、タイヤ幅の中心どうしの距離
-  lidar_height_m: 0.10                  # 【要実測】床からLiDARの回転中心までの高さ
+  wheel_separation_m: 0.143             # 【公式値】左右の車輪の間隔。公式 pos_controller.py / odometry.py の ROVER_D = 0.143 / 2.0
+  lidar_height_m: 0.1094                # 【公式値】床からLiDARの高さ。公式 ydlidar_x2_launch.py の --z 0.1094（base_footprint=床 と base_link は同じ高さ）  
   radius_m: 0.085                       # 本体を円とみなしたときの半径（衝突判定の目安）
   caster: rear                          # キャスターの位置。通常版は後部ボールキャスター1個
   caster_radius_m: 0.00875              # ボールキャスターの直径17.5mm（製品仕様）の半分
@@ -18,12 +18,12 @@ robot:
                                         #   実測：ロボットを前後の2点で支え、どちらが重いかで確認
 
 lidar:
-  control_hz: 7.0          # 【要実測】ros2 topic hz /scan の値。AIが1秒に判断する回数になる
-  num_beams: 360           # 【要実測】1周の点数（ros2 topic echo /scan --once の ranges の数）
-  range_min_m: 0.12        # 【要実測】検出できる最短距離
-  range_max_m: 8.0         # 【要実測】検出できる最長距離
-  yaw_offset_deg: 0.0      # 【要実測】LiDARの0度がロボットの正面から何度ずれているか
-  reverse: false           # 【要実測】角度の増える向きが逆なら true
+  control_hz: 10.0         # 【公式値】公式 params/X2.yaml の frequency: 10.0（実機ログでも 10.00Hz）。AIが1秒に判断する回数
+  num_beams: 360           # 【要実測】1周の点数（ros2 topic echo /scan --once の ranges の数）。公式設定からは不明。観測は24方向にまとめるので学習への影響は小さい
+  range_min_m: 0.10        # 【公式値】公式 params/X2.yaml の range_min: 0.1
+  range_max_m: 12.0        # 【公式値】公式 params/X2.yaml の range_max: 12.0
+  yaw_offset_deg: -90.0    # 【公式値・実機で要確認】公式 ydlidar_x2_launch.py の --yaw -1.5708（右向きに取り付け）。実機でのみ使う（学習には影響しない）
+  reverse: false           # 【実機で要確認】公式 X2.yaml は inverted: true（ドライバ側で反転済み）のため false の見込み
 
 observation:
   num_sectors: 24          # 周囲を何方向に分けてAIに見せるか
@@ -34,14 +34,15 @@ observation:
 # 実機で安全に動く速さに合わせます。速くすると学習と実機のズレが大きくなります。
 actions:
   - [0.05, 0.0]     # 0: 前進
-  - [0.05, 0.2]     # 1: 左前へ
-  - [0.05, -0.2]    # 2: 右前へ
-  - [0.0, 0.15]      # 3: その場で左旋回
-  - [0.0, -0.15]     # 4: その場で右旋回
+  - [-0.05, 0.0]     # 1: 後進
+  - [0.05, 0.2]     # 2: 左前へ
+  - [0.05, -0.2]    # 3: 右前へ
+  - [0.0, 0.15]      # 4: その場で左旋回
+  - [0.0, -0.15]     # 5: その場で右旋回
 
 task:
   goal_radius_m: 0.16      # ゴールの円の半径。この中に入れば成功
-  collision_dist_m: 0.10   # LiDAR中心からこの距離より近くに物があれば「衝突」とみなす
-  near_dist_m: 0.20        # この距離より近いと「壁に近すぎる」減点
+  collision_dist_m: 0.11   # LiDAR中心からこの距離より近くに物があれば「衝突」とみなす
+  near_dist_m: 0.15        # この距離より近いと「壁に近すぎる」減点
   episode_seconds: 90.0    # 学習時、1回の挑戦の制限時間
   eval_seconds: 60.0       # 実機の評価走行の制限時間

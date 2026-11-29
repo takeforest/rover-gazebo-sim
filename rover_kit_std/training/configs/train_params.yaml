@@ -19,7 +19,7 @@ ppo:
   # 1回の更新までに集める歩数。
   #   n_steps_per_env を数値にすると、1環境あたりの歩数を固定する（並列数を変えても条件が変わらない）。
   #   null にすると、全環境の合計が rollout_steps_total になるように自動で決める（これまでの動作）。
-  n_steps_per_env: 1024
+  n_steps_per_env: 256
   rollout_steps_total: 1024
   min_steps_per_env: 64
 
@@ -33,4 +33,4 @@ ppo:
   vf_coef: 0.5
   max_grad_norm: 0.5
   net_arch: [128, 128]     # ネットワークの大きさ（stable-baselines3 の初期値は [64, 64]）
-  device: cpu              # cpu / cuda / auto
+  device: cuda              # cpu / cuda / auto
