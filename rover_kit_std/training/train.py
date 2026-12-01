@@ -15,6 +15,10 @@
   progress.csv     学習の記録（成功率・平均報酬の推移）
   checkpoint.zip   一定ステップごとの自動保存（停電・強制終了への備え）【追加】
   interrupted.zip  途中で止めたとき（Ctrl+C・kill・ターミナルを閉じた）のAI【追加】
+  reward_terms.csv 1エピソードごとの報酬の内訳（項目ごとの合計・終わり方・長さ）【追加】
+  TensorBoard      configs/train_params.yaml の tensorboard_dir に記録する【追加】
+                   見るには  tensorboard --logdir outputs/tensorboard
+                   グラフにするには  python plot_rewards.py --run <出力フォルダ>
 
 保存の設定と PPO の学習パラメータは configs/train_params.yaml にあります。【変更】
 使った値は train_params_used.json として出力フォルダに保存します。
@@ -37,7 +41,7 @@ from stable_baselines3 import PPO  # noqa: E402
 from stable_baselines3.common.callbacks import BaseCallback  # noqa: E402
 from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv  # noqa: E402
 
-from envs.base_env import FINAL_LEVEL  # noqa: E402
+from envs.base_env import FINAL_LEVEL, REWARD_TERMS  # noqa: E402
 
 # 【追加】保存設定の読み込み。ファイルがなければ既定値を使う。
 TRAIN_PARAMS_PATH = os.path.join(HERE, "configs", "train_params.yaml")
@@ -52,6 +56,7 @@ DEFAULT_TRAIN_PARAMS = {
     "interrupted_name": "interrupted",
     "also_save_as_final": True,
     "ppo": DEFAULT_PPO,
+    "tensorboard_dir": "outputs/tensorboard",  # training フォルダからの場所。null で記録しない
 }
 
 
@@ -104,20 +109,74 @@ class CourseCallback(BaseCallback):
         self.last_log = 0
         self.checkpoint_every = int(checkpoint_every or 0)  # 【追加】
         self.last_checkpoint = 0                             # 【追加】
+        self.ep_terms = None                                 # 【追加】報酬の内訳（環境ごとの途中合計）
+        # 【追加】TensorBoard 用の直近100エピソード分の記録
+        self.win_terms = deque(maxlen=100)                   # 報酬の内訳（エピソードごとの合計）
+        self.win_outcome = deque(maxlen=100)                 # 終わり方
+        self.win_len = deque(maxlen=100)                     # エピソードの長さ
+        self.win_blocked = deque(maxlen=100)                 # 間に障害物ありの部屋での成功（1/0）
+        self.win_clear = deque(maxlen=100)                   # 間に障害物なしの部屋での成功（1/0）
+        self.ep_len = None
+        self.n_episodes = 0
+        self.terms_path = os.path.join(out_dir, "reward_terms.csv")
+        self.terms_fields = (["episode", "timesteps", "level", "outcome", "length", "path_blocked", "total"]
+                             + list(REWARD_TERMS))
 
     def _on_training_start(self):
         import numpy as np
         self.ep_reward = np.zeros(self.training_env.num_envs)
+        n_env = self.training_env.num_envs
+        self.ep_terms = [dict.fromkeys(REWARD_TERMS, 0.0) for _ in range(n_env)]
+        self.ep_len = [0] * n_env
+        # 【追加】報酬の内訳は1エピソードごとに追記する（途中で止まっても残る）
+        with open(self.terms_path, "w", newline="", encoding="utf-8") as f:
+            csv.DictWriter(f, fieldnames=self.terms_fields).writeheader()
+
+    def _write_episode_terms(self, i, info):
+        """【追加】終わったエピソードの報酬の内訳を reward_terms.csv に1行追記する。"""
+        if info.get("is_success"):
+            outcome = "success"
+        elif info.get("collision"):
+            outcome = "collision"
+        elif info.get("no_progress"):
+            outcome = "no_progress"
+        else:
+            outcome = "timeout"
+        self.n_episodes += 1
+        terms = self.ep_terms[i]
+        row = {"episode": self.n_episodes, "timesteps": self.num_timesteps, "level": self.level,
+               "outcome": outcome, "length": self.ep_len[i],
+               "path_blocked": int(bool(info.get("path_blocked", False))),
+               "total": round(sum(terms.values()), 4)}
+        row.update({k: round(v, 4) for k, v in terms.items()})
+        with open(self.terms_path, "a", newline="", encoding="utf-8") as f:
+            csv.DictWriter(f, fieldnames=self.terms_fields).writerow(row)
+        self.win_terms.append(dict(terms))
+        self.win_outcome.append(outcome)
+        self.win_len.append(self.ep_len[i])
+        (self.win_blocked if row["path_blocked"] else self.win_clear).append(1.0 if outcome == "success" else 0.0)
+        self.ep_terms[i] = dict.fromkeys(REWARD_TERMS, 0.0)
+        self.ep_len[i] = 0
 
     def _on_step(self):
         infos = self.locals["infos"]
         dones = self.locals["dones"]
         self.ep_reward += self.locals["rewards"]
+        for i, info in enumerate(infos):  # 【追加】報酬の内訳を足し込む
+            self.ep_len[i] += 1
+            for k, v in (info.get("reward_terms") or {}).items():
+                self.ep_terms[i][k] = self.ep_terms[i].get(k, 0.0) + float(v)
+        any_done = False
         for i, d in enumerate(dones):
             if d:
+                any_done = True
+                self._write_episode_terms(i, infos[i])
                 self.recent.append(1.0 if infos[i].get("is_success") else 0.0)
                 self.rewards.append(float(self.ep_reward[i]))
                 self.ep_reward[i] = 0.0
+
+        if any_done:
+            self._record_tensorboard()
 
         n = self.num_timesteps
         # カリキュラム：直近100回の成功率が70%を超えたら難しくする
@@ -134,8 +193,8 @@ class CourseCallback(BaseCallback):
                 self.model.save(os.path.join(self.out_dir, name))
                 self.saved.add(name)
 
-        # 記録（5,000ステップごと）
-        if n - self.last_log >= 5000 and len(self.recent) > 0:
+        # 記録（2,000ステップごと）
+        if n - self.last_log >= 2000 and len(self.recent) > 0:
             self.last_log = n
             sr = sum(self.recent) / len(self.recent)
             mr = sum(self.rewards) / max(1, len(self.rewards))
@@ -152,6 +211,26 @@ class CourseCallback(BaseCallback):
             self.write_progress()
             print(f"[保存] checkpoint.zip を更新しました（{n} ステップ時点）", flush=True)
         return True
+
+    def _record_tensorboard(self):
+        """【追加】直近100エピソードの平均を TensorBoard に送る（PPO の更新ごとにまとめて書き出される）。"""
+        rec = self.logger.record
+        n_ep = len(self.win_outcome)
+        if n_ep == 0:
+            return
+        rec("course/success_rate", sum(self.recent) / max(1, len(self.recent)))
+        rec("course/mean_reward", sum(self.rewards) / max(1, len(self.rewards)))
+        rec("course/curriculum_level", self.level)
+        rec("course/episodes_total", self.n_episodes)
+        rec("course/mean_episode_length", sum(self.win_len) / len(self.win_len))
+        for k in REWARD_TERMS:
+            rec(f"reward_terms/{k}", sum(t.get(k, 0.0) for t in self.win_terms) / n_ep)
+        for name in ("success", "collision", "no_progress", "timeout"):
+            rec(f"outcome/{name}", sum(1 for o in self.win_outcome if o == name) / n_ep)
+        if self.win_blocked:
+            rec("success_by_room/path_blocked", sum(self.win_blocked) / len(self.win_blocked))
+        if self.win_clear:
+            rec("success_by_room/path_clear", sum(self.win_clear) / len(self.win_clear))
 
     def write_progress(self):
         """progress.csv を書き出す。【追加】途中保存でも使えるようメソッドに分けた。"""
@@ -177,6 +256,17 @@ def train(cfg, backend, total_steps, n_envs, out_dir, seed=0, world_path=None):
     with open(os.path.join(out_dir, "team_config.json"), "w", encoding="utf-8") as f:
         json.dump(cfg, f, ensure_ascii=False, indent=2)
     env = make_vec_env(backend, cfg, n_envs, seed, world_path)
+    # 【追加】TensorBoard の記録先（tensorboard が入っていなければ記録しない）
+    tb_dir = params.get("tensorboard_dir")
+    if tb_dir:
+        try:
+            import tensorboard  # noqa: F401
+            tb_dir = tb_dir if os.path.isabs(tb_dir) else os.path.join(HERE, tb_dir)
+            print(f"[学習] TensorBoard に記録します: {tb_dir}/{os.path.basename(os.path.normpath(out_dir))}_*", flush=True)
+        except ImportError:
+            print("[学習] tensorboard が入っていないため記録しません（pip install tensorboard）", flush=True)
+            tb_dir = None
+
     # 【変更】学習パラメータは configs/train_params.yaml の ppo から読む
     pp = params["ppo"]
     if pp.get("n_steps_per_env"):
@@ -198,6 +288,7 @@ def train(cfg, backend, total_steps, n_envs, out_dir, seed=0, world_path=None):
         max_grad_norm=float(pp["max_grad_norm"]),
         policy_kwargs={"net_arch": list(pp["net_arch"])},
         device=str(pp["device"]), seed=seed, verbose=0,
+        tensorboard_log=tb_dir,
     )
     cb = CourseCallback(out_dir, total_steps, bool(cfg.get("curriculum", False)),
                         checkpoint_every=params["checkpoint_every_steps"])
@@ -208,7 +299,8 @@ def train(cfg, backend, total_steps, n_envs, out_dir, seed=0, world_path=None):
         old_handlers[sig] = signal.signal(sig, _stop_by_signal)
     interrupted = False
     try:
-        model.learn(total_timesteps=total_steps, callback=cb)
+        model.learn(total_timesteps=total_steps, callback=cb,
+                    tb_log_name=os.path.basename(os.path.normpath(out_dir)))
     except KeyboardInterrupt:
         interrupted = True
     finally:

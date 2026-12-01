@@ -57,7 +57,12 @@ python train.py --config configs/standard.json --backend gz --total-steps 200000
 ```
 
 ```bash
-python tools/gz_watch.py --run rover_kit_std/training/outputs/gz_test --episodes 10 --max-seconds 120 --model interrupted --seed 817470
+python tools/gz_watch.py --run rover_kit_std/training/outputs/gz_test_AddObstacle/ --episodes 10 --max-seconds 120 --model checkpoint --blocked-prob 0.6
+```
+
+(training/で)
+```bash
+tensorboard --logdir outputs/tensorboard
 ```
 
 ## 改善案
