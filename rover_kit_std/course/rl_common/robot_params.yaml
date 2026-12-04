@@ -18,12 +18,12 @@ robot:
                                         #   実測：ロボットを前後の2点で支え、どちらが重いかで確認
 
 lidar:
-  control_hz: 7.0          # 【要実測】ros2 topic hz /scan の値。AIが1秒に判断する回数になる
-  num_beams: 360           # 【要実測】1周の点数（ros2 topic echo /scan --once の ranges の数）
-  range_min_m: 0.12        # 【要実測】検出できる最短距離
-  range_max_m: 8.0         # 【要実測】検出できる最長距離
-  yaw_offset_deg: 0.0      # 【要実測】LiDARの0度がロボットの正面から何度ずれているか
-  reverse: false           # 【要実測】角度の増える向きが逆なら true
+  control_hz: 11.4          # 【実測済 2026-11-29】ros2 topic hz /scan の値。AIが1秒に判断する回数になる
+  num_beams: 270           # 【実測済 2026-11-29】1周の点数（ros2 topic echo /scan --once の ranges の数）
+  range_min_m: 0.10        # 【実測済 2026-11-29】検出できる最短距離
+  range_max_m: 12.0         # 【実測済 2026-11-29】検出できる最長距離
+  yaw_offset_deg: -89.0      # 【実測済 2026-11-29】正面の箱が生角度89.0度→補正-89.0
+  reverse: false           # 【実測済 2026-11-29】左の箱が補正後+96.4度→反転不要
 
 observation:
   num_sectors: 24          # 周囲を何方向に分けてAIに見せるか

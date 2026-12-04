@@ -9,6 +9,7 @@
 を決めます。シミュレーターごとの違いは _sim_* メソッドだけに閉じ込めます。
 """
 import math
+import os
 import random
 
 import gymnasium as gym
@@ -25,6 +26,22 @@ CURRICULUM = [
     {"n_boxes": 3, "room": (2.8, 2.2)},
 ]
 FINAL_LEVEL = len(CURRICULUM) - 1
+
+# 評価用「未知の部屋」の条件。環境変数 ROVER_UNSEEN_PRESET で切り替える。
+#
+#   original  : キット配布時のまま。幅1.0-1.3m・箱7個。
+#               最終段階(2.2-2.8m四方・箱3個)に対して箱の密度が約5-6倍で、
+#               汎化の測定ではなく未学習の難度を課している。
+#               幅1.0mの部屋に0.30mの箱が入ると通行幅は0.35m程度しか残らない
+#               （ロボット直径0.17m）。
+#   corrected : 形状だけを変え、難度は最終段階と同程度に保つ。
+#               細長い部屋(1.8-2.2m x 2.8-3.4m)・箱4個で密度は約1.3倍。
+#               「見たことのない形状に対応できるか」を測る本来の汎化テスト。
+UNSEEN_PRESETS = {
+    "original":  {"w": (1.0, 1.3), "h": (2.0, 2.6), "n_boxes": 7},
+    "corrected": {"w": (1.8, 2.2), "h": (2.8, 3.4), "n_boxes": 4},
+}
+UNSEEN_PRESET = os.environ.get("ROVER_UNSEEN_PRESET", "corrected")
 BOX_SIZES = [0.10, 0.15, 0.20, 0.25, 0.30, 0.15, 0.20, 0.10]  # 障害物の一辺（m）。Gazeboのモデルと同じ順
 
 
@@ -73,10 +90,11 @@ class RoverGoalEnv(gym.Env):
         lv = CURRICULUM[self.level]
         lo, hi = lv["room"]
         if self.unseen:
-            # 学習では使わない種類：細長い部屋、障害物多め
-            w = self.rng.uniform(1.0, 1.3)
-            h = self.rng.uniform(2.0, 2.6)
-            n_boxes = 7
+            # 学習では使わない形状の部屋。条件は UNSEEN_PRESETS を参照。
+            pre = UNSEEN_PRESETS.get(UNSEEN_PRESET, UNSEEN_PRESETS["corrected"])
+            w = self.rng.uniform(*pre["w"])
+            h = self.rng.uniform(*pre["h"])
+            n_boxes = pre["n_boxes"]
         else:
             w = self.rng.uniform(lo, hi)
             h = self.rng.uniform(lo, hi)
