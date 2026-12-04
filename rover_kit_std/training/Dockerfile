@@ -35,6 +35,13 @@ RUN pip install --no-cache-dir torch --index-url https://download.pytorch.org/wh
 COPY training/requirements.txt /tmp/requirements.txt
 RUN pip install --no-cache-dir -r /tmp/requirements.txt
 
+# 結果の置き場所（高火力DOKがタスク終了後にダウンロードできるようにする場所）。
+# DOK から SAKURA_ARTIFACT_DIR が空で渡されることがあり（SO-101 講座の実機検証で確認）、
+# OUTPUT_DIR も入れ忘れると run_job.py は ./outputs に書き、結果を受け取れない。
+# このフォルダがあれば run_job.py は /opt/artifact を使う。
+# スクリプトを直すたびに作り直されないよう、COPY より前に置く。
+RUN mkdir -p /opt/artifact
+
 # 4) 学習スクリプトと共通モジュール
 COPY course/rl_common /app/rl_common
 COPY training /app/training
