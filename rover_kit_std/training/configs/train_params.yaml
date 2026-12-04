@@ -1,0 +1,36 @@
+# train.py が読む学習の設定。値を変えるときはこのファイルだけ編集する。
+# 使った値は、学習の出力フォルダに train_params_used.json として保存される。
+
+# ---------- 保存 ----------
+# 自動保存の間隔（ステップ）。停電や強制終了に備えて checkpoint.zip と progress.csv を上書き保存する。
+# 0 にすると自動保存しない。
+checkpoint_every_steps: 80000
+
+# 途中で止めた（Ctrl+C・kill・ターミナルを閉じた）ときの保存先のファイル名（.zip は自動で付く）
+interrupted_name: interrupted
+
+# 途中で止めたときに final.zip にも同じものを保存するか。
+# true にすると evaluate.py や gz_watch.py をそのまま使える（本来の final.zip は上書きされる）。
+also_save_as_final: true
+
+# ---------- PPO（学習アルゴリズム）の設定 ----------
+# 今の値は、これまで train.py に直接書かれていた値と同じ。
+ppo:
+  # 1回の更新までに集める歩数。
+  #   n_steps_per_env を数値にすると、1環境あたりの歩数を固定する（並列数を変えても条件が変わらない）。
+  #   null にすると、全環境の合計が rollout_steps_total になるように自動で決める（これまでの動作）。
+  n_steps_per_env: 256
+  rollout_steps_total: 1024
+  min_steps_per_env: 64
+
+  batch_size: 256          # 1回の計算で使うデータ数（集めた歩数の合計を割り切れる値にする）
+  n_epochs: 10             # 集めたデータで何回くり返し学習するか
+  learning_rate: 0.0003    # 学習の速さ（3e-4）。小数で書く（3e-4 と書くと文字として読まれる）
+  gamma: 0.995              # 先の報酬をどれだけ重く見るか。0.99 で約14秒先、0.995 で約28秒先まで
+  gae_lambda: 0.95
+  ent_coef: 0.01           # いろいろな行動を試させる強さ（stable-baselines3 の初期値は 0.0）
+  clip_range: 0.2          # 1回の更新でどれだけ大きく変えてよいか
+  vf_coef: 0.5
+  max_grad_norm: 0.5
+  net_arch: [128, 128]     # ネットワークの大きさ（stable-baselines3 の初期値は [64, 64]）
+  device: cuda              # cpu / cuda / auto

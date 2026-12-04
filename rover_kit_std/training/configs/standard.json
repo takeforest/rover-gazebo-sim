@@ -1,13 +1,20 @@
 {
   "team_id": "standard",
   "reward": {
-    "progress": 2.0,
-    "goal": 300.0,
-    "collision": -200.0,
-    "near_wall": -1.0,
-    "time": -0.01,
-    "spin": -0.00
+    "progress": 0.1,
+    "goal": 100.0,
+    "collision": -50.0,
+    "near_wall": -0.0,
+    "time": -0.0,
+    "spin": -0.0,
+    "no_progress": -100.0,
+    "no_progress_check_sec": 12.0,
+    "no_progress_margin_m": 0.01, 
+    "front_clear": 0.15, 
+    "front_clear_dist_m": 0.4,
+    "front_clear_half_deg": 15.0
   },
   "domain_randomization": true,
-  "curriculum": true
+  "curriculum": true, 
+  "blocked_path_prob": 0.3
 }

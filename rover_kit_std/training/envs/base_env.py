@@ -7,9 +7,34 @@
   ・ドメインランダム化
   ・カリキュラム学習
 を決めます。シミュレーターごとの違いは _sim_* メソッドだけに閉じ込めます。
+
+【追加】進んでいない判定（チームの設定ファイル JSON の "reward" の中に書く。書かなければ無効）
+  "reward": {
+    ...,
+    "no_progress": -50.0,             悪化していたときの罰（その時点でエピソード終了）
+    "no_progress_check_sec": 20.0,    何秒ごとに確かめるか（0 または未記入で無効）
+    "no_progress_margin_m": -0.1      前回確かめた時の距離＋この値より遠ければ「悪化」とみなす
+                                      （マイナスにすると「この分だけは近づいていること」が条件になる）
+  }
+  確かめ方：スタート時の距離を基準にし、check_sec ごとに今の距離と比べる。
+  悪化していなければ今の距離を次の基準にして、同じ確認を繰り返す（20秒・40秒・60秒…）。【変更】
+
+【追加】進行方向が空いているときの加点（チームの設定ファイル JSON の "reward" の中に書く。書かなければ無効）
+  "reward": {
+    ...,
+    "front_clear": 0.03,              前進を選び、正面が空いているときに毎ステップ足す点（0 または未記入で無効）
+    "front_clear_dist_m": 0.5,        正面の一番近い物がこれより遠ければ「空いている」とみなす（m）
+    "front_clear_half_deg": 30.0      正面とみなす範囲（左右それぞれ何度か）
+  }
+  注意：毎ステップ入るので、大きすぎるとゴールに向かわず空いている方へ走り回るほうが得になる。
+        1ステップあたりの time の減点（の絶対値）より小さい値から試す。
+
+【追加】スタートとゴールの間に障害物を置く割合（チームの設定ファイル JSON に書く。書かなければ 0 = 従来どおり）
+  "blocked_path_prob": 0.4    この割合の部屋では、スタートとゴールを結ぶ直線が必ず障害物にかかるように配置する
+                              （残りの部屋は従来どおりのランダム配置。評価用の unseen には使わない）
+  info["path_blocked"] で、その部屋の直線が障害物にかかっているかが分かる。
 """
 import math
-import os
 import random
 
 import gymnasium as gym
@@ -26,23 +51,29 @@ CURRICULUM = [
     {"n_boxes": 3, "room": (2.8, 2.2)},
 ]
 FINAL_LEVEL = len(CURRICULUM) - 1
+# 報酬の項目（info["reward_terms"] と reward_terms.csv の列の順）【追加】
+REWARD_TERMS = ["progress", "time", "near_wall", "spin", "front_clear", "goal", "collision", "no_progress"]
+BOX_SIZES = [0.20, 0.15, 0.20, 0.25, 0.30, 0.15, 0.20, 0.10]  # 障害物の一辺（m）。Gazeboのモデルと同じ順
 
-# 評価用「未知の部屋」の条件。環境変数 ROVER_UNSEEN_PRESET で切り替える。
-#
-#   original  : キット配布時のまま。幅1.0-1.3m・箱7個。
-#               最終段階(2.2-2.8m四方・箱3個)に対して箱の密度が約5-6倍で、
-#               汎化の測定ではなく未学習の難度を課している。
-#               幅1.0mの部屋に0.30mの箱が入ると通行幅は0.35m程度しか残らない
-#               （ロボット直径0.17m）。
-#   corrected : 形状だけを変え、難度は最終段階と同程度に保つ。
-#               細長い部屋(1.8-2.2m x 2.8-3.4m)・箱4個で密度は約1.3倍。
-#               「見たことのない形状に対応できるか」を測る本来の汎化テスト。
-UNSEEN_PRESETS = {
-    "original":  {"w": (1.0, 1.3), "h": (2.0, 2.6), "n_boxes": 7},
-    "corrected": {"w": (1.8, 2.2), "h": (2.8, 3.4), "n_boxes": 4},
-}
-UNSEEN_PRESET = os.environ.get("ROVER_UNSEEN_PRESET", "corrected")
-BOX_SIZES = [0.10, 0.15, 0.20, 0.25, 0.30, 0.15, 0.20, 0.10]  # 障害物の一辺（m）。Gazeboのモデルと同じ順
+
+def _segment_hits_box(x0, y0, x1, y1, cx, cy, half):
+    """線分 (x0,y0)-(x1,y1) が、中心 (cx,cy)・半幅 half の正方形にかかるか。【追加】"""
+    t0, t1 = 0.0, 1.0
+    dx, dy = x1 - x0, y1 - y0
+    for p, q in ((-dx, x0 - (cx - half)), (dx, (cx + half) - x0),
+                 (-dy, y0 - (cy - half)), (dy, (cy + half) - y0)):
+        if p == 0.0:
+            if q < 0.0:
+                return False
+            continue
+        t = q / p
+        if p < 0.0:
+            t0 = max(t0, t)
+        else:
+            t1 = min(t1, t)
+        if t0 > t1:
+            return False
+    return True
 
 
 class RoverGoalEnv(gym.Env):
@@ -69,6 +100,37 @@ class RoverGoalEnv(gym.Env):
         self.max_steps = int(self.p["task"]["episode_seconds"] * self.hz)
         self.trajectory = []  # 評価動画用の走行記録
 
+        # 【追加】その場旋回の行動（前進速度0で回転する行動）を番号ではなく中身で見分ける。
+        # actions の並びや数を変えても、旋回の減点が正しく入る。
+        self.spin_actions = set()
+        for a in range(len(self.p["actions"])):
+            v_a, w_a = core.action_to_cmd(a, self.p)
+            if v_a == 0.0 and w_a != 0.0:
+                self.spin_actions.add(a)
+
+        # 【追加】進んでいない判定の設定（報酬設計なので "reward" の中から読む）
+        check_sec = float(self.w.get("no_progress_check_sec", 0.0) or 0.0)
+        self.no_progress_step = int(round(check_sec * self.hz)) if check_sec > 0 else 0
+        self.no_progress_margin = float(self.w.get("no_progress_margin_m", 0.0))
+        self.w_no_progress = float(self.w.get("no_progress", 0.0))
+
+        # 【追加】進行方向が空いているときの加点の設定
+        #   前進する行動（前進速度が正）を選んだときだけ加点する（その場旋回で正面を空けるだけでは入らない）
+        self.forward_actions = {a for a in range(len(self.p["actions"]))
+                                if core.action_to_cmd(a, self.p)[0] > 0.0}
+        self.w_front_clear = float(self.w.get("front_clear", 0.0) or 0.0)
+        self.front_clear_dist = float(self.w.get("front_clear_dist_m", 0.5))
+        half = math.radians(float(self.w.get("front_clear_half_deg", 30.0)))
+        # scan_to_sectors の並び：index 0 が真後ろ（-180°）、左回りに増える。正面（0°）にかかる方向を選ぶ
+        n_sec = int(self.p["observation"]["num_sectors"])
+        width = 2.0 * math.pi / n_sec
+        self.front_sectors = [i for i in range(n_sec)
+                              if (-math.pi + i * width) < half - 1e-9
+                              and (-math.pi + (i + 1) * width) > -half + 1e-9]  # 境目ちょうどは含めない
+
+        # 【追加】スタートとゴールの間に障害物を置く割合
+        self.blocked_prob = float(team_config.get("blocked_path_prob", 0.0) or 0.0)
+
     # ---------- 外から呼ぶ ----------
     def set_level(self, level):
         """カリキュラムの段階を変える（学習スクリプトから呼ばれる）。"""
@@ -90,11 +152,10 @@ class RoverGoalEnv(gym.Env):
         lv = CURRICULUM[self.level]
         lo, hi = lv["room"]
         if self.unseen:
-            # 学習では使わない形状の部屋。条件は UNSEEN_PRESETS を参照。
-            pre = UNSEEN_PRESETS.get(UNSEEN_PRESET, UNSEEN_PRESETS["corrected"])
-            w = self.rng.uniform(*pre["w"])
-            h = self.rng.uniform(*pre["h"])
-            n_boxes = pre["n_boxes"]
+            # 学習では使わない種類：細長い部屋、障害物多め
+            w = self.rng.uniform(1.0, 1.3)
+            h = self.rng.uniform(2.0, 2.6)
+            n_boxes = 7
         else:
             w = self.rng.uniform(lo, hi)
             h = self.rng.uniform(lo, hi)
@@ -112,6 +173,15 @@ class RoverGoalEnv(gym.Env):
                     break
         # スタートとゴール：壁と障害物から離れた場所、距離 0.6〜2.0m
         clear = self.p["robot"]["radius_m"] + 0.12
+        robot_r = float(self.p["robot"]["radius_m"])
+
+        def blocked(x0, y0, x1, y1):
+            # ロボットの半径の分だけ箱を太らせて判定する（まっすぐ進むとぶつかる＝間に障害物がある）
+            return any(_segment_hits_box(x0, y0, x1, y1, b[0], b[1], b[2] / 2 + robot_r) for b in boxes)
+
+        # 【追加】この部屋で「間に障害物あり」を必須にするか（割合が 0 のときは乱数を使わず従来と同じ部屋になる）
+        want_blocked = (not self.unseen and self.blocked_prob > 0 and len(boxes) > 0
+                        and self.rng.random() < self.blocked_prob)
 
         def free(x, y):
             if abs(x) > w / 2 - clear or abs(y) > h / 2 - clear:
@@ -124,12 +194,14 @@ class RoverGoalEnv(gym.Env):
             gx = self.rng.uniform(-w / 2, w / 2)
             gy = self.rng.uniform(-h / 2, h / 2)
             d = math.hypot(gx - sx, gy - sy)
-            if free(sx, sy) and free(gx, gy) and 0.6 <= d <= 2.0:
+            if (free(sx, sy) and free(gx, gy) and 0.6 <= d <= 2.0
+                    and (not want_blocked or blocked(sx, sy, gx, gy))):
                 break
         else:
             return None  # 見つからなかった → 箱の配置からやり直す
         syaw = self.rng.uniform(-math.pi, math.pi)
-        return {"w": w, "h": h, "boxes": boxes, "start": (sx, sy, syaw), "goal_world": (gx, gy)}
+        return {"w": w, "h": h, "boxes": boxes, "start": (sx, sy, syaw), "goal_world": (gx, gy),
+                "path_blocked": blocked(sx, sy, gx, gy)}
 
     # ---------- ドメインランダム化 ----------
     def _sample_dr(self):
@@ -186,6 +258,7 @@ class RoverGoalEnv(gym.Env):
         self.steps = 0
         obs, info = self._observe()
         self.prev_dist = info["goal_dist"]
+        self.check_dist = info["goal_dist"]  # 【追加】進んでいない判定の基準（確認のたびに更新）
         self.trajectory = [(sx, sy)]
         return obs, info
 
@@ -213,27 +286,48 @@ class RoverGoalEnv(gym.Env):
         dist = info["goal_dist"]
         min_r = info["min_range"]
 
-        reward = self.w["progress"] * (self.prev_dist - dist)  # ゴールに近づいた距離
-        reward += self.w["time"]                                 # 時間経過（マイナス）
+        # 【変更】報酬を項目ごとに分けて計算し、合計を報酬にする（項目ごとの値は info["reward_terms"] で見られる）
+        terms = dict.fromkeys(REWARD_TERMS, 0.0)
+        terms["progress"] = self.w["progress"] * (self.prev_dist - dist)  # ゴールに近づいた距離
+        terms["time"] = self.w["time"]                                     # 時間経過（マイナス）
         if min_r < tp["near_dist_m"]:
-            reward += self.w["near_wall"]                        # 壁に近すぎ（マイナス）
-        if action in (3, 4):
-            reward += self.w["spin"]                             # その場旋回（マイナス）
+            terms["near_wall"] = self.w["near_wall"]                       # 壁に近すぎ（マイナス）
+        if action in self.spin_actions:                                    # 番号ではなく中身で判定
+            terms["spin"] = self.w["spin"]                                 # その場旋回（マイナス）
+        front_min = float(np.min(np.asarray(info["sectors"])[self.front_sectors]))
+        front_clear = action in self.forward_actions and front_min > self.front_clear_dist
+        if front_clear:
+            terms["front_clear"] = self.w_front_clear                      # 正面が空いていて前進（プラス）
         self.prev_dist = dist
 
         success = dist < tp["goal_radius_m"]
         collision = (min_r < tp["collision_dist_m"]) or self._sim_true_collision()
+        # 決めた時間ごとに、前回確かめた時よりゴールから遠ければ罰を与えて終了する。
+        # 悪化していなければ、今の距離を次の基準にする。
+        no_progress = False
+        if (not success and not collision
+                and self.no_progress_step > 0 and self.steps % self.no_progress_step == 0):
+            if dist > self.check_dist + self.no_progress_margin:
+                no_progress = True
+            else:
+                self.check_dist = dist
         timeout = self.steps >= self.max_steps
         if success:
-            reward += self.w["goal"]
+            terms["goal"] = self.w["goal"]
         if collision:
-            reward += self.w["collision"]
-        terminated = success or collision
+            terms["collision"] = self.w["collision"]
+        if no_progress:
+            terms["no_progress"] = self.w_no_progress
+        reward = float(sum(terms.values()))
+        terminated = success or collision or no_progress
         truncated = timeout and not terminated
 
         px, py, _ = self._sim_pose()
         self.trajectory.append((px, py))
-        info.update({"is_success": success, "collision": collision, "timeout": truncated})
+        info.update({"is_success": success, "collision": collision, "timeout": truncated,
+                     "no_progress": no_progress, "front_clear": front_clear,
+                     "path_blocked": bool(self.layout.get("path_blocked", False)),
+                     "reward_terms": terms})
         return obs, float(reward), terminated, truncated, info
 
     # ---------- シミュレーターごとに実装する部分 ----------
