@@ -9,15 +9,17 @@
 #   社内プロキシなどで独自の証明書が必要な場合だけ:
 #     docker build --secret id=ca,src=/path/to/ca.crt -f training/Dockerfile.conda -t rover-train:conda .
 #
-#   GPU がない環境でも動くよう、ソフトウェア描画（Mesa llvmpipe）を入れている。
-#   GPU（NVIDIA）がある環境では、NVIDIA のドライバが優先して使われる。
+#   描画はソフトウェア描画（Mesa llvmpipe）に固定している（GZ_RENDER=cpu）。
+#   高火力DOK（H100）で NVIDIA の EGL ドライバが選ばれると、Gazebo が起動直後に
+#   セグメンテーション違反（終了コード -11）で落ちたため。GPU を試すときだけ GZ_RENDER=gpu を渡す。
 # ============================================================
 FROM ubuntu:24.04
 
 ENV DEBIAN_FRONTEND=noninteractive \
     LANG=C.UTF-8 \
     PYTHONUNBUFFERED=1 \
-    NVIDIA_DRIVER_CAPABILITIES=compute,utility,graphics \
+    NVIDIA_DRIVER_CAPABILITIES=compute,utility \
+    GZ_RENDER=cpu \
     MAMBA_ROOT_PREFIX=/opt/conda
 
 # 1) 基本ツールと日本語フォント（動画の文字用）

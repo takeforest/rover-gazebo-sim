@@ -14,8 +14,15 @@ Gazebo（Harmonic）版の環境。DOK上の本番学習で使います。
 【追加】環境変数（rlenv.sh などで設定。なければ既定値）
   ROVER_GZ_LOG_DIR   Gazebo のログの保存先（既定 /tmp/rover_gz_logs）。環境ごとに <区画名>.log
   ROVER_GZ_VERBOSE   Gazebo のログの詳しさ 0〜4（既定 1）
+  GZ_RENDER          描画の方法。cpu（既定）＝ Mesa のソフトウェア描画だけを使う ／ gpu ＝ NVIDIA などの GPU ドライバも使う
+
+【追加】描画を既定で CPU（Mesa llvmpipe）に固定する理由
+  高火力DOK（H100）では、NVIDIA の EGL ドライバが選ばれると Gazebo が起動直後に
+  セグメンテーション違反（終了コード -11）で落ちた（2026年12月の実行で確認）。
+  この学習は物理計算と LiDAR 1本ぶんの描画だけなので、GPU が無くても速度はほぼ変わらない。
 """
 import atexit
+import glob
 import math
 import os
 import signal
@@ -33,6 +40,45 @@ PARK_X = 80.0  # 使わない箱を置いておく場所
 SRV_TIMEOUT_MS = 100
 LOG_DIR = os.environ.get("ROVER_GZ_LOG_DIR", "/tmp/rover_gz_logs")  # 【追加】
 GZ_VERBOSE = os.environ.get("ROVER_GZ_VERBOSE", "1")                 # 【追加】
+LOG_TAIL_LINES = 40  # 起動に失敗したとき、エラーに含める Gazebo のログの行数
+
+
+def render_env(base=None):
+    """Gazebo に渡す描画まわりの環境変数を作る（GZ_RENDER=cpu なら Mesa だけを使わせる）。"""
+    env = dict(os.environ if base is None else base)
+    if env.get("GZ_RENDER", "cpu").lower() == "gpu":
+        return env
+    # EGL のベンダーを Mesa だけに絞る（NVIDIA の 10_nvidia.json などを読ませない）
+    mesa = sorted(glob.glob(os.path.join(os.environ.get("CONDA_PREFIX", "/opt/conda/envs/gz"),
+                                         "share", "glvnd", "egl_vendor.d", "*mesa*.json"))
+                  + glob.glob("/usr/share/glvnd/egl_vendor.d/*mesa*.json"))
+    if mesa:
+        env["__EGL_VENDOR_LIBRARY_FILENAMES"] = mesa[0]
+    env["LIBGL_ALWAYS_SOFTWARE"] = "1"
+    env["GALLIUM_DRIVER"] = "llvmpipe"
+    return env
+
+
+def render_summary():
+    """描画の設定を1行で返す（ジョブの最初に表示して、原因を追いやすくする）。"""
+    env = render_env()
+    vendors = []
+    for d in (os.path.join(os.environ.get("CONDA_PREFIX", "/opt/conda/envs/gz"), "share", "glvnd", "egl_vendor.d"),
+              "/usr/share/glvnd/egl_vendor.d"):
+        vendors += [os.path.basename(f) for f in sorted(glob.glob(os.path.join(d, "*.json")))]
+    gpu = "あり" if glob.glob("/dev/nvidia[0-9]*") else "なし"
+    return (f"GZ_RENDER={os.environ.get('GZ_RENDER', 'cpu')} ／ NVIDIA GPU {gpu} ／ "
+            f"見つかった EGL ベンダー {vendors or 'なし'} ／ 使う EGL ベンダー "
+            f"{os.path.basename(env.get('__EGL_VENDOR_LIBRARY_FILENAMES', '')) or '自動で選ぶ'}")
+
+
+def _log_tail(path, n=LOG_TAIL_LINES):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            lines = f.readlines()[-n:]
+        return "".join(lines).rstrip() or "（ログは空でした）"
+    except OSError as e:
+        return f"（ログを読めませんでした：{e}）"
 
 
 def _yaw_from_quat(q):
@@ -57,7 +103,8 @@ class GzRoverEnv(RoverGoalEnv):
         from gz.transport13 import Node
         self._T = {"Boolean": Boolean, "Pose": Pose, "Twist": Twist, "WorldControl": WorldControl}
 
-        env = dict(os.environ, GZ_PARTITION=self.partition)
+        env = render_env()
+        env["GZ_PARTITION"] = self.partition
         # 【変更】ログを捨てずにファイルへ残す（起動失敗の原因を調べられるようにする）
         os.makedirs(LOG_DIR, exist_ok=True)
         self.log_path = os.path.join(LOG_DIR, f"{self.partition}.log")
@@ -147,15 +194,20 @@ class GzRoverEnv(RoverGoalEnv):
         end = time.time() + timeout
         while time.time() < end:
             if self.proc.poll() is not None:  # 【追加】Gazebo が落ちたら180秒待たずに知らせる
+                self._log.flush()
+                # DOK ではタスクが終わるとコンテナ内のログファイルは消えるので、末尾をエラーに含めて表示する
                 raise RuntimeError(f"Gazebo が起動直後に終了しました（終了コード {self.proc.returncode}）。"
-                                   f"ログ: {self.log_path}")
+                                   f"ログ: {self.log_path}\n----- Gazebo のログ（末尾 {LOG_TAIL_LINES} 行）-----\n"
+                                   f"{_log_tail(self.log_path)}\n----- ここまで -----")
             self._world_step(self.k_steps)  # 起動前は失敗するが、そのまま繰り返す
             time.sleep(0.5)
             with self.lock:
                 if self.scan is not None and self.pose is not None:
                     return
+        self._log.flush()
         raise RuntimeError("Gazebo が起動しないか、LiDAR/位置が届きません（段階3-2を確認）。"
-                           f"ログ: {self.log_path}")
+                           f"ログ: {self.log_path}\n----- Gazebo のログ（末尾 {LOG_TAIL_LINES} 行）-----\n"
+                           f"{_log_tail(self.log_path)}\n----- ここまで -----")
 
     # ---------- base_env から呼ばれる部分 ----------
     def _sim_reset(self, layout):
