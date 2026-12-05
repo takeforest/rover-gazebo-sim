@@ -88,7 +88,10 @@ jobs:
       - name: ビルド
         working-directory: rover_kit_std
         run: |
+          # --provenance=false --sbom=false: 証明書（attestation）を付けず、単一のイメージとして作る。
+          # 付けると複数の manifest をまとめた形になる。初回の実行では、この形で ghcr.io への最後の登録が denied で拒否された
           docker build -f training/Dockerfile.conda \
+            --provenance=false --sbom=false \
             -t "${{ steps.tag.outputs.image }}:${{ steps.tag.outputs.tag }}" \
             --label "org.opencontainers.image.source=https://github.com/${{ github.repository }}" \
             --label "org.opencontainers.image.revision=${{ github.sha }}" \
@@ -137,7 +140,11 @@ jobs:
       - name: プッシュ
         if: github.event_name != 'pull_request' && steps.exists.outputs.skip != 'true'
         run: |
+          echo "--- プッシュするイメージ"
+          docker image inspect "${{ steps.tag.outputs.image }}:${{ steps.tag.outputs.tag }}" --format 'id={{.Id}} size={{.Size}}'
           docker push "${{ steps.tag.outputs.image }}:${{ steps.tag.outputs.tag }}"
+          echo "--- ghcr.io に登録された内容"
+          docker manifest inspect "${{ steps.tag.outputs.image }}:${{ steps.tag.outputs.tag }}" | head -20
           {
             echo "### できたイメージ"
             echo ""
