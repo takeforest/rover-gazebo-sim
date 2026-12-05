@@ -9,6 +9,7 @@ DOK のタスクとして実行される入口です。Docker イメージの起
   EVAL_EPISODES  評価の回数。既定 50
   OUTPUT_DIR     結果の保存先。未指定なら SAKURA_ARTIFACT_DIR → /opt/artifact → ./outputs の順
   HF_TOKEN / HF_REPO   指定すると Hugging Face Hub にも結果をアップロードする（任意）
+  GZ_RENDER      cpu（既定・ソフトウェア描画）または gpu（GPU ドライバも使う。DOK の H100 では Gazebo が落ちた）
 
 結果は OUTPUT_DIR/<team_id>/ にまとめ、さらに <team_id>_results.zip を作ります。
 """
@@ -51,6 +52,8 @@ def main():
 
     world = os.path.join(HERE, "world.sdf")
     if backend == "gz":
+        from envs.gz_env import render_summary
+        print(f"[ジョブ] 描画：{render_summary()}", flush=True)
         import make_world
         from rl_common import core
         with open(world, "w", encoding="utf-8") as f:

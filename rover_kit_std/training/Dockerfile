@@ -9,7 +9,8 @@ FROM ubuntu:24.04
 
 ENV DEBIAN_FRONTEND=noninteractive \
     LANG=C.UTF-8 \
-    NVIDIA_DRIVER_CAPABILITIES=compute,utility,graphics \
+    NVIDIA_DRIVER_CAPABILITIES=compute,utility \
+    GZ_RENDER=cpu \
     PYTHONUNBUFFERED=1
 
 # 1) 基本ツールと日本語フォント（動画の文字用）
