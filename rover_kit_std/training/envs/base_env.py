@@ -264,6 +264,12 @@ class RoverGoalEnv(gym.Env):
 
     def _observe(self):
         ranges, a_min, a_inc = self._sim_scan()
+        # 衝突の判定には、ランダム化の雑音を足す前の距離を使う（雑音で「ぶつかった」ことにならないように）。
+        # 雑音（最大 0.03m）を足した360点の最小値は、実際より数cm近く出るため、
+        # 0.15m 以上離れていても衝突と判定され、学習と評価の成功率が低く出ていた。
+        _rc = np.asarray(ranges, dtype=np.float64)
+        _rc = _rc[np.isfinite(_rc) & (_rc > 0)]
+        self._true_min = float(np.min(_rc)) if _rc.size else float("inf")
         ranges = self._corrupt_scan(ranges)
         sectors = core.scan_to_sectors(ranges, a_min, a_inc, self.p, apply_mount=False)
         x, y, yaw = self._odom_view(*self._sim_pose())
@@ -301,7 +307,7 @@ class RoverGoalEnv(gym.Env):
         self.prev_dist = dist
 
         success = dist < tp["goal_radius_m"]
-        collision = (min_r < tp["collision_dist_m"]) or self._sim_true_collision()
+        collision = (self._true_min < tp["collision_dist_m"]) or self._sim_true_collision()
         # 決めた時間ごとに、前回確かめた時よりゴールから遠ければ罰を与えて終了する。
         # 悪化していなければ、今の距離を次の基準にする。
         no_progress = False
