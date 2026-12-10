@@ -120,6 +120,8 @@ jobs:
           test -f smoke/standard/summary.json || { echo "::error::summary.json がありません"; exit 1; }
           test -f smoke/standard/final.zip    || { echo "::error::final.zip がありません"; exit 1; }
           test -f smoke/standard_results.zip  || { echo "::error::standard_results.zip がありません"; exit 1; }
+          test -f smoke/standard/sim_final.gif || { echo "::error::sim_final.gif（シミュレーション動画）がありません"; exit 1; }
+          ls -la smoke/standard/sim_final.* 
           python3 -c "import json;s=json.load(open('smoke/standard/summary.json'));print('summary:', {k:s[k] for k in ('backend','total_steps','success_rate_training_rooms','success_rate_unseen_rooms') if k in s})"
 
       - name: ghcr.io にログイン

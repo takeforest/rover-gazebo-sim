@@ -9,6 +9,8 @@
   growth_1_early.gif   学習初期のAIの走り
   growth_2_mid.gif     学習中盤のAIの走り
   growth_3_final.gif   完成したAIの走り（3本とも同じ部屋・同じスタートとゴール）
+  sim_final.gif        完成したAIが4種類の部屋を走る動画（2×2画面。ffmpeg があれば sim_final.mp4 も）
+                       安全装置・脱出動作が働いたところは、通った跡の色で分かる（sim_video.py）
 """
 import argparse
 import csv
@@ -24,8 +26,6 @@ sys.path.insert(0, "/app")
 import matplotlib  # noqa: E402
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
-from matplotlib import animation  # noqa: E402
-from matplotlib.patches import Circle, Rectangle  # noqa: E402
 from stable_baselines3 import PPO  # noqa: E402
 
 from envs.base_env import FINAL_LEVEL  # noqa: E402
@@ -106,44 +106,12 @@ def plot_curve(run_dir):
 
 
 def record_gif(model, env, seed, path, title):
-    obs, info = env.reset(seed=seed)
-    lay = env.layout
-    frames = [list(env.trajectory)]
-    done = False
-    while not done:
-        a, _ = model.predict(obs, deterministic=True)
-        obs, r, term, trunc, info = env.step(int(a))
-        frames.append(list(env.trajectory))
-        done = term or trunc
-    result = "SUCCESS" if info["is_success"] else ("COLLISION" if info["collision"] else "TIMEOUT")
-
-    fig, ax = plt.subplots(figsize=(5, 5))
-    w, h = lay["w"], lay["h"]
-    ax.add_patch(Rectangle((-w / 2, -h / 2), w, h, fill=False, lw=2))
-    for bx, by, s, _ in lay["boxes"]:
-        ax.add_patch(Rectangle((bx - s / 2, by - s / 2), s, s, color="0.5"))
-    gx, gy = lay["goal_world"]
-    ax.add_patch(Circle((gx, gy), env.p["task"]["goal_radius_m"], color="tab:red", alpha=0.3))
-    lim = max(w, h) / 2 + 0.2
-    ax.set_xlim(-lim, lim)
-    ax.set_ylim(-lim, lim)
-    ax.set_aspect("equal")
-    ax.set_title(f"{title}  -> {result}")
-    line, = ax.plot([], [], color="tab:blue", lw=1.5)
-    dot = Circle((0, 0), env.p["robot"]["radius_m"], color="tab:blue")
-    ax.add_patch(dot)
-
-    def update(i):
-        xs = [p[0] for p in frames[i]]
-        ys = [p[1] for p in frames[i]]
-        line.set_data(xs, ys)
-        dot.center = (xs[-1], ys[-1])
-        return line, dot
-
-    anim = animation.FuncAnimation(fig, update, frames=len(frames), interval=1000 / env.hz / 2)
-    anim.save(path, writer=animation.PillowWriter(fps=int(env.hz * 2)))
-    plt.close(fig)
-    return result
+    """1回走らせて、上から見た動画（GIF）にする。path は .gif で終わる名前。"""
+    import sim_video
+    ep = sim_video.run_episode(model, env, seed)
+    label = sim_video.RESULT_TEXT[ep["result"]]
+    sim_video.render([ep], [f"{title}  -> {label}"], path[:-4] if path.endswith(".gif") else path)
+    return ep["result"]
 
 
 def evaluate(run_dir, backend, episodes, world_path=None, model_loader=None):
@@ -162,6 +130,14 @@ def evaluate(run_dir, backend, episodes, world_path=None, model_loader=None):
         mp = os.path.join(run_dir, name + ".zip")
         if os.path.exists(mp):
             gifs[label] = record_gif(load(mp), env, 777, os.path.join(run_dir, f"growth_{label}.gif"), label)
+
+    # 完成したAIが4種類の部屋を走る動画（sim_final.gif / .mp4）
+    try:
+        import sim_video
+        video = sim_video.make_final_video(model, env, run_dir)
+    except Exception as e:  # 動画が作れなくても評価は続ける
+        print(f"[評価] 動画を作れませんでした：{e}", flush=True)
+        video = {"error": str(e)}
 
     # ① 学習と同じ種類の部屋（チームの学習条件のまま）
     train_res = run_episodes(model, env, episodes, seed0=10000)
@@ -183,6 +159,7 @@ def evaluate(run_dir, backend, episodes, world_path=None, model_loader=None):
         "training_rooms_detail": train_res,
         "unseen_rooms_detail": unseen_res,
         "growth_videos": gifs,
+        "sim_video": video,
     }
     with open(os.path.join(run_dir, "summary.json"), "w", encoding="utf-8") as f:
         json.dump(summary, f, ensure_ascii=False, indent=2)

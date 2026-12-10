@@ -38,7 +38,7 @@ RUN --mount=type=secret,id=ca,required=false \
        python=3.12 gz-harmonic=1.0.0 gz-sim8=8.10.0 gz-transport13=13.5.0 gz-msgs10=10.3.2 \
        mesa-llvmpipe "pytorch=2.14.1=cpu*" "numpy<2.3" pyyaml matplotlib pillow \
     && /opt/conda/envs/gz/bin/pip install --no-cache-dir \
-       stable-baselines3==2.4.1 gymnasium==1.0.0 huggingface_hub \
+       stable-baselines3==2.4.1 gymnasium==1.0.0 huggingface_hub imageio-ffmpeg \
     && micromamba clean -a -y
 
 # conda 環境を「有効化」したのと同じ状態にする（OGRE の設定は Gazebo の描画に必須）

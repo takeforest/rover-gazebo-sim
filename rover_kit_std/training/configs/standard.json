@@ -16,5 +16,5 @@
   },
   "domain_randomization": true,
   "curriculum": true, 
-  "blocked_path_prob": 0.3
+  "blocked_path_prob": 0.4
 }

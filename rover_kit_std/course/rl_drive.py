@@ -12,7 +12,9 @@
 止め方：スペースキー（または q）。Ctrl + C でも止まります。
 
 このスクリプトの観測の作り方は、学習時と同じ rl_common/core.py を使っています。
-安全装置：正面が近すぎるとき、AIが前進を選んでも止めます（その場旋回は許可）。
+安全装置と脱出動作：学習時と同じ rl_common/safety.py を使います（値は robot_params.yaml の safety:）。
+  ・前・曲がる側・後ろの通り道に物があれば、その動きを止める
+  ・前進が約1秒続けて止められたら、空いている側へ回り、障害物の横を抜けきってから AI に戻す
 """
 import argparse
 import os
@@ -34,6 +36,7 @@ from sensor_msgs.msg import LaserScan
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common_io import COURSE_DIR, load_config  # noqa: E402
 from rl_common import core  # noqa: E402
+from rl_common.safety import MODE_PASS, MODE_STOP, MODE_TURN, SafetyGuard  # noqa: E402
 
 def _action_names(params):
     """robot_params.yaml の actions から表示名を作る。
@@ -46,6 +49,12 @@ def _action_names(params):
             names.append("左前へ")
         elif v > 0 and w < 0:
             names.append("右前へ")
+        elif v < 0 and abs(w) < 1e-9:
+            names.append("後進")
+        elif v < 0 and w > 0:
+            names.append("左後ろへ")
+        elif v < 0 and w < 0:
+            names.append("右後ろへ")
         elif abs(v) < 1e-9 and w > 0:
             names.append("その場で左旋回")
         elif abs(v) < 1e-9 and w < 0:
@@ -107,10 +116,9 @@ class RLDriver(Node):
         self.finished = False
         self.t_start = None
         self.last_print = 0.0
-        # 脱出動作(案A)用の状態
-        self.block_count = 0        # 前進が連続で阻止された回数
-        self.escape_until = 0.0     # この時刻まで強制旋回する
-        self.escape_w = 0.0         # 強制旋回の向き
+        # 安全装置と脱出動作（学習時と同じもの）
+        self.guard = SafetyGuard(self.p)
+        self.prev_mode = ""
         t = self.cfg["topics"]
         self.pub = self.create_publisher(Twist, t["cmd_vel"], 10)
         self.create_subscription(Odometry, t["odom"], self.on_odom, qos_profile_sensor_data)
@@ -164,58 +172,20 @@ class RLDriver(Node):
         self.prev_action = action
         v, w = core.action_to_cmd(action, self.p)
 
-        sf = self.cfg["safety"]
-        front = core.min_front_distance(sectors, self.p, sf["front_half_width_deg"])
-        guard = ""
-        stopped_fwd = False
-
-        if front < sf["front_stop_m"] and v > 0.0:
-            v, w = 0.0, 0.0
-            stopped_fwd = True
-            guard = "  ※安全装置：正面が近いので前進を止めました"
-
-        # 密着して測定不能になった場合の保護。
-        # range_min(0.10m)より近い物は無効値になり、clip(3.0m)=「クリア」と誤認される。
-        # 正面の大半が無効値なら、密着しているとみなして前進を止める。
-        blocked = front_blocked_ratio(msg, sf["front_half_width_deg"],
-                                      float(self.p["lidar"]["range_min_m"]))
-        if blocked > 0.5 and v > 0.0:
-            v, w = 0.0, 0.0
-            stopped_fwd = True
-            guard = f"  ※安全装置：正面が測定不能（無効率{blocked:.0%}）＝密着の疑い。前進を止めました"
-
-        # ---- 脱出動作（案A：強制旋回）----
-        # 方策は deterministic なので、止まると観測が変わらず同じ行動を返し続け、
-        # 「前進→阻止→前進」で立ち往生する。一定回数阻止されたら強制的に旋回する。
-        now = time.time()
-        esc = self.cfg.get("escape", {})
-        trigger = int(esc.get("block_count", 10))
-        duration = float(esc.get("turn_sec", 1.2))
-        turn_w = float(esc.get("turn_w", 0.20))
-
-        if now < self.escape_until:
-            # 脱出中：AIの判断を上書きして旋回し続ける
-            v, w = 0.0, self.escape_w
-            side = "左" if self.escape_w > 0 else "右"
-            guard = f"  ※脱出動作：{side}へ強制旋回中（残り{self.escape_until - now:.1f}秒）"
-        elif stopped_fwd:
-            self.block_count += 1
-            if self.block_count >= trigger:
-                # 左右で空いている側を選ぶ（セクタ配列は index0=真後ろ、中央=正面、左回り）
-                half = len(sectors) // 2
-                right_open = float(np.mean(sectors[1:half]))      # 真後ろ〜正面手前（右側）
-                left_open = float(np.mean(sectors[half:-1]))      # 正面〜真後ろ手前（左側）
-                self.escape_w = turn_w if left_open >= right_open else -turn_w
-                self.escape_until = now + duration
-                self.block_count = 0
-                side = "左" if self.escape_w > 0 else "右"
-                print("")
-                print(f"■ 立ち往生を検知（前進が{trigger}回連続で阻止）"
-                      f"→ 空いている{side}（左{left_open:.2f}m / 右{right_open:.2f}m）へ{duration:.1f}秒旋回します")
-                v, w = 0.0, self.escape_w
-                guard = f"  ※脱出動作：{side}へ強制旋回を開始"
-        else:
-            self.block_count = 0
+        # 安全装置と脱出動作（学習時と同じ rl_common/safety.py）
+        # 密着して測れない（range_min より近い物は無効値になり「何もない」と誤認される）ときの備えとして、
+        # 正面 ±40° のうち測れなかった点の割合も渡す（学習では 0）。
+        invalid = front_blocked_ratio(msg, 40.0, float(self.p["lidar"]["range_min_m"]))
+        v, w = self.guard.filter(v, w, sectors, front_invalid=invalid)
+        front = core.min_front_distance(sectors, self.p, 40.0)
+        mode = self.guard.last_mode
+        guard = {MODE_STOP: "  ※安全装置：ぶつかりそうなので、その動きを止めました",
+                 MODE_TURN: "  ※脱出動作：空いている側へ回っています",
+                 MODE_PASS: "  ※脱出動作：障害物の横をまっすぐ抜けています"}.get(mode, "")
+        if mode == MODE_TURN and self.prev_mode != MODE_TURN:
+            side = "左" if w > 0 else "右"
+            print(f"\n■ 立ち往生を検知 → 空いている{side}へ回り、障害物の横を抜けてから AI に戻します")
+        self.prev_mode = mode
 
         self.send(v, w)
 
@@ -256,7 +226,18 @@ def main():
     print("AIを読み込んでいます…")
     from stable_baselines3 import PPO
     model = PPO.load(a.model, device="cpu")
-    timeout = a.timeout or core.load_params()["task"]["eval_seconds"]
+    params = core.load_params()
+    n_model = int(getattr(model.action_space, "n", -1))
+    n_kit = len(params["actions"])
+    if n_model != n_kit:
+        print(f"AIの行動の数（{n_model}）と、キットの行動の数（{n_kit}）が違います。")
+        print("このAIは、別の版の学習用イメージで学習したものです。今のキットに合ったイメージで学習し直してください。")
+        return
+    if model.observation_space.shape[0] != core.obs_size(params):
+        print(f"AIの観測の大きさ（{model.observation_space.shape[0]}）と、キットの観測の大きさ（{core.obs_size(params)}）が違います。")
+        print("robot_params.yaml の observation を学習時と同じにするか、学習し直してください。")
+        return
+    timeout = a.timeout or params["task"]["eval_seconds"]
 
     rclpy.init()
     driver = RLDriver(model, a.goal[0], a.goal[1], a.dry_run, timeout)
