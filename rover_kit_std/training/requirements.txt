@@ -5,4 +5,5 @@ numpy<2.3
 pyyaml
 matplotlib
 pillow
+imageio-ffmpeg   # 動画（MP4）を作るための ffmpeg（sim_video.py）
 huggingface_hub

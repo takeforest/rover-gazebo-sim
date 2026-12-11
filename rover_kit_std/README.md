@@ -26,11 +26,13 @@ course_config.yaml の ros_network 欄。スクリプトの使い方は同じで
 | course/llm_navigator.py | 言葉で走らせる（--offline / --no-move あり） | ミッション5 |
 | course/rl_drive.py | 学習済みAIで走らせる（--dry-run あり） | ミッション7・8 |
 | course/course_config.yaml | PCごとの設定（チーム名・中継URL・合言葉） | 全体 |
-| course/rl_common/robot_params.yaml | ロボットの寸法・LiDAR仕様・行動の速さ【要実測】 | 学習と実機 |
+| course/rl_common/robot_params.yaml | ロボットの寸法・LiDAR仕様・行動（8択）の速さ・安全装置の値【要実測】 | 学習と実機 |
+| course/rl_common/safety.py | 安全装置と脱出動作（v4〜。学習と実機で同じものを使う） | 学習と実機 |
 | course/tools/measure_scan.py | LiDARの仕様を測る | 段階1 |
 | course/tools/find_lidar_direction.py | LiDARの取り付け向きを調べる | 段階1 |
 | training/train.py | 学習 | 段階3 |
 | training/evaluate.py | 評価・成長動画・学習曲線 | 段階3 |
+| training/sim_video.py | シミュレーション動画（sim_final.gif / .mp4、4種類の部屋） | 段階3 |
 | training/run_job.py | DOKでの実行入口（学習→評価→まとめ） | 段階3 |
 | training/make_world.py | Gazeboワールドを生成 | 段階3 |
 | training/Dockerfile | 学習用イメージ | 段階3 |

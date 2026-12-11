@@ -8,6 +8,12 @@
   ・カリキュラム学習
 を決めます。シミュレーターごとの違いは _sim_* メソッドだけに閉じ込めます。
 
+【v4】安全装置と脱出動作（rl_common/safety.py、値は robot_params.yaml の safety:）
+  AIが選んだ速度は、実機の rl_drive.py と同じ安全装置を通してからシミュレーターに送ります。
+  ぶつかりそうな動きは止められ、立ち往生すると「空いている側へ回る → 障害物の横を抜ける → AIに戻す」
+  脱出動作が入ります。AIはこの決まりがある世界で学習するので、実機でも同じように動きます。
+  info["guard"] … そのステップで安全装置が何をしたか（"" / "stop" / "turn" / "pass"）
+
 【追加】進んでいない判定（チームの設定ファイル JSON の "reward" の中に書く。書かなければ無効）
   "reward": {
     ...,
@@ -41,6 +47,7 @@ import gymnasium as gym
 import numpy as np
 
 from rl_common import core
+from rl_common.safety import SafetyGuard
 
 # カリキュラムの段階ごとの設定（障害物の数、部屋の大きさの範囲）
 CURRICULUM = [
@@ -99,6 +106,11 @@ class RoverGoalEnv(gym.Env):
         self.dt = 1.0 / self.hz
         self.max_steps = int(self.p["task"]["episode_seconds"] * self.hz)
         self.trajectory = []  # 評価動画用の走行記録
+        self.frames = []      # 評価動画用：毎ステップの (x, y, 向き, 安全装置の状態, 行動, LiDAR 24方向)
+
+        # 【v4】安全装置と脱出動作（実機の rl_drive.py と同じ rl_common/safety.py を使う）
+        self.guard = SafetyGuard(self.p)
+        self._last_sectors = None
 
         # 【追加】その場旋回の行動（前進速度0で回転する行動）を番号ではなく中身で見分ける。
         # actions の並びや数を変えても、旋回の減点が正しく入る。
@@ -257,9 +269,12 @@ class RoverGoalEnv(gym.Env):
         self.action_queue = [0] * self.dr_p["delay"]
         self.steps = 0
         obs, info = self._observe()
+        self.guard.reset()
+        self._last_sectors = info["sectors"]
         self.prev_dist = info["goal_dist"]
         self.check_dist = info["goal_dist"]  # 【追加】進んでいない判定の基準（確認のたびに更新）
         self.trajectory = [(sx, sy)]
+        self.frames = [(sx, sy, syaw, "", -1, np.asarray(info["sectors"], dtype=np.float32))]
         return obs, info
 
     def _observe(self):
@@ -283,11 +298,14 @@ class RoverGoalEnv(gym.Env):
         self.action_queue.append(action)
         executed = self.action_queue.pop(0)
         v, w = core.action_to_cmd(executed, self.p)
+        # 安全装置：直前の LiDAR（AIが見たのと同じ、雑音入りの観測）で確かめる。実機と同じ順番。
+        v, w = self.guard.filter(v, w, self._last_sectors)
         self._sim_apply(v * self.dr_p["lin_scale"], w * self.dr_p["ang_scale"], self.dt)
         self.steps += 1
 
         self.prev_action = action
         obs, info = self._observe()
+        self._last_sectors = info["sectors"]
         tp = self.p["task"]
         dist = info["goal_dist"]
         min_r = info["min_range"]
@@ -328,11 +346,14 @@ class RoverGoalEnv(gym.Env):
         terminated = success or collision or no_progress
         truncated = timeout and not terminated
 
-        px, py, _ = self._sim_pose()
+        px, py, pyaw = self._sim_pose()
         self.trajectory.append((px, py))
+        self.frames.append((px, py, pyaw, self.guard.last_mode, action,
+                            np.asarray(info["sectors"], dtype=np.float32)))
         info.update({"is_success": success, "collision": collision, "timeout": truncated,
                      "no_progress": no_progress, "front_clear": front_clear,
                      "path_blocked": bool(self.layout.get("path_blocked", False)),
+                     "guard": self.guard.last_mode,
                      "reward_terms": terms})
         return obs, float(reward), terminated, truncated, info
 

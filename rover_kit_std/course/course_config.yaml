@@ -22,18 +22,6 @@ llm:
   proxy_token: "ここにチーム用の合言葉を貼る"
   timeout_sec: 60
 
-# 安全装置（rl_drive.py）
-safety:
-  front_stop_m: 0.15            # 正面にこれより近い物があれば前進を止める
-                                # 初回実走行のため 0.05 -> 0.15 に引き上げ。
-                                # 0.05 は車体半径 0.085m より小さく、作動時には既に接触している。
-                                # 学習時の衝突判定 task.collision_dist_m は 0.10。
-  front_half_width_deg: 40      # 「正面」とみなす範囲（±度）
-
-# 脱出動作（rl_drive.py / 案A：強制旋回）
-#   方策は deterministic のため、安全装置で止まると観測が変わらず
-#   同じ行動を返し続けて立ち往生する。その対策。
-escape:
-  block_count: 10    # 前進がこの回数連続で阻止されたら脱出動作に入る（11.4Hzなので約0.9秒）
-  turn_sec: 1.2      # 強制旋回を続ける秒数
-  turn_w: 0.20       # 旋回の角速度 rad/s（行動定義と同じ値）
+# 安全装置と脱出動作（rl_drive.py）
+#   v4 から、学習と同じ決まりにするため rl_common/robot_params.yaml の safety: に移しました。
+#   値を変えるときは robot_params.yaml を書き換えます（学習し直しが必要です）。
